@@ -1,11 +1,11 @@
--- Xoercy.net | MAIN v6.0.0 | Performance r1
+-- Xoercy.net | MAIN v5.9.27 | Performance r1
 local G = _G
 if type(getgenv) == "function" then
     local ok, environment = pcall(getgenv)
     if ok and type(environment) == "table" then G = environment end
 end
 
-for _, key in ipairs({ "__KzoyzOpus", "__GTFarm", "__XoercyTest" }) do
+for _, key in ipairs({ "__KzoyzOpus", "__GTFarm", "__AzzlCharkkTest" }) do
     local previous = G[key]
     if type(previous) == "table" then
         local cleanup = rawget(previous, "Cleanup")
@@ -14,7 +14,7 @@ for _, key in ipairs({ "__KzoyzOpus", "__GTFarm", "__XoercyTest" }) do
     G[key] = nil
 end
 
-local Session = { Version = "6.0.0" }
+local Session = { Version = "5.9.27" }
 G.__KzoyzOpus = Session
 local function alive()
     return G.__KzoyzOpus == Session and not Session.Failed and not Session.Closed
@@ -24,7 +24,7 @@ end
 do (function()
     local gui, label
     local stageAt, dismissed = os.clock(), false
-    Session.Stage = "Memulai Xoercy.net v6.0.0"
+    Session.Stage = "Memulai Xoercy.net v5.9.27"
 
     function Session.GuiParent(fallback)
         if not fallback then
@@ -59,26 +59,60 @@ do (function()
                 local frame = Instance.new("Frame")
                 frame.AnchorPoint = Vector2.new(0.5, 1)
                 frame.Position = UDim2.new(0.5, 0, 0.97, 0)
-                frame.Size = UDim2.new(0.9, 0, 0, 174)
-                frame.BackgroundColor3 = Color3.fromRGB(20, 22, 29)
+                frame.Size = UDim2.new(0.9, 0, 0, 150)
+                frame.BackgroundColor3 = Color3.fromRGB(16, 21, 34)
+                frame.BorderSizePixel = 0
+                frame.ClipsDescendants = true
                 frame.Parent = gui
+                Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
+                local limit = Instance.new("UISizeConstraint", frame)
+                limit.MaxSize = Vector2.new(440, 150)
+                local stroke = Instance.new("UIStroke", frame)
+                stroke.Color, stroke.Transparency = Color3.fromRGB(56, 189, 248), 0.6
 
                 label = Instance.new("TextLabel")
-                label.Position = UDim2.new(0, 10, 0, 8)
-                label.Size = UDim2.new(1, -42, 1, -16)
-                label.BackgroundTransparency, label.Font, label.TextSize = 1, Enum.Font.Code, 13
-                label.TextColor3, label.TextWrapped = Color3.fromRGB(245, 245, 245), true
+                label.Position = UDim2.new(0, 16, 0, 14)
+                label.Size = UDim2.new(1, -56, 1, -32)
+                label.BackgroundTransparency, label.Font, label.TextSize = 1, Enum.Font.GothamMedium, 13
+                label.TextColor3, label.TextWrapped = Color3.fromRGB(232, 238, 249), true
                 label.TextXAlignment, label.TextYAlignment = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
                 label.Parent = frame
 
                 local close = Instance.new("TextButton")
-                close.Size = UDim2.new(0, 26, 0, 26)
-                close.Position = UDim2.new(1, -30, 0, 4)
+                close.Size = UDim2.new(0, 30, 0, 30)
+                close.Position = UDim2.new(1, -38, 0, 8)
+                close.BackgroundColor3 = Color3.fromRGB(36, 45, 68)
+                close.Font, close.TextSize = Enum.Font.GothamBold, 13
+                close.TextColor3 = Color3.fromRGB(232, 238, 249)
                 close.Text, close.Parent = "X", frame
+                Instance.new("UICorner", close).CornerRadius = UDim.new(0, 8)
                 close.MouseButton1Click:Connect(function() Session.CloseBoot() end)
+
+                local track = Instance.new("Frame")
+                track.Position, track.Size = UDim2.new(0, 0, 1, -4), UDim2.new(1, 0, 0, 4)
+                track.BackgroundColor3, track.BorderSizePixel = Color3.fromRGB(36, 45, 68), 0
+                track.Parent = frame
+                local bar = Instance.new("Frame")
+                bar.Size, bar.BorderSizePixel = UDim2.new(0.3, 0, 1, 0), 0
+                bar.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+                bar.Parent = track
+                pcall(function()
+                    game:GetService("TweenService"):Create(bar,
+                        TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+                        { Position = UDim2.new(0.7, 0, 0, 0) }):Play()
+                end)
             end
-            label.Text = "XOERCY.NET v6.0.0\n" .. tostring(message):sub(1, 1100)
+            label.Text = "Xoercy.net v5.9.27\n" .. tostring(message):sub(1, 1100)
         end)
+    end
+
+    -- Jeda berdasarkan waktu kerja (bukan jumlah item): scan jauh lebih cepat, layar tetap lancar.
+    local sliceAt = os.clock()
+    function Session.Breathe()
+        if os.clock() - sliceAt >= 0.008 then
+            task.wait()
+            sliceAt = os.clock()
+        end
     end
 
     function Session.Report(message)
@@ -212,7 +246,7 @@ local Shared = (function()
         if ok and type(descendants) == "table" then
             for i, node in ipairs(descendants) do
                 inspect(node)
-                if i % 400 == 0 then task.wait() end
+                if i % 25 == 0 then Session.Breathe() end
             end
         end
     end
@@ -316,7 +350,7 @@ local Shared = (function()
                 consider(value, "data game yang sudah dimuat (getgc)")
                 checked = checked + 1
                 if itemOK and boot.NetOK then break end
-                if checked % 300 == 0 then task.wait() end
+                if checked % 25 == 0 then Session.Breathe() end
             end
             -- Beberapa executor hanya mengekspos fungsi, sementara data modulnya
             -- masih dapat dibaca melalui upvalue fungsi game yang sudah berjalan.
@@ -343,7 +377,7 @@ local Shared = (function()
                     end
                     checked = checked + 1
                     if itemOK and boot.NetOK then break end
-                    if checked % 200 == 0 then task.wait() end
+                    if checked % 25 == 0 then Session.Breathe() end
                 end
             end
         end
@@ -390,330 +424,1056 @@ local RolesOk, RolesModule = Shared.RolesOK, Shared.Roles
 local SfxOk, SfxModule = Shared.SfxOK, Shared.Sfx
 
 local WindUI = (function()
-    -- UI Xoercy.net: bawaan script, tanpa download (startup lebih cepat)
-    local UIS, TS = game:GetService("UserInputService"), game:GetService("TweenService")
-    local rgb, U2, U = Color3.fromRGB, UDim2.new, UDim.new
-    local C = { bg = rgb(15,17,23), side = rgb(20,23,31), card = rgb(27,31,42), hi = rgb(40,45,60),
-        acc = rgb(99,102,241), ok = rgb(34,197,94), txt = rgb(236,238,245), dim = rgb(140,147,166) }
-    local conns, gui, toasts, hudText, hudDot, root = {}, nil, nil, nil, nil, nil
-    local function on(sig, fn) local c = sig:Connect(fn); conns[#conns + 1] = c; return c end
-    local function new(class, props, parent)
-        local o = Instance.new(class)
-        if o:IsA("GuiObject") then o.BorderSizePixel = 0 end
-        if o:IsA("TextButton") then o.AutoButtonColor, o.Text = false, "" end
-        if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
-            o.Font, o.TextSize, o.TextColor3 = Enum.Font.GothamMedium, 13, C.txt
-        end
-        if o:IsA("TextLabel") then o.BackgroundTransparency, o.TextXAlignment, o.TextWrapped = 1, Enum.TextXAlignment.Left, true end
-        for k, v in pairs(props or {}) do o[k] = v end
-        o.Parent = parent
-        return o
+    local urls = {
+        "https://github.com/Footagesus/WindUI/releases/download/1.6.66/main.lua",
+        "https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua",
+    }
+    local failures = {}
+    -- Simpan pustaka UI versi tetap (1.6.66) supaya execute berikutnya tidak mengunduh ulang.
+    local cacheFile, pinned = "Xoercy_WindUI_1.6.66.lua", urls[1]
+    if type(isfile) == "function" and type(readfile) == "function" then
+        local ok, has = pcall(isfile, cacheFile)
+        if ok and has then table.insert(urls, 1, "cache") end
     end
-    local function round(o, r) new("UICorner", { CornerRadius = U(0, r or 8) }, o); return o end
-    local function list(o, gap) new("UIListLayout", { Padding = U(0, gap or 6), SortOrder = Enum.SortOrder.LayoutOrder }, o) end
-    local function pad(o, n) new("UIPadding", { PaddingTop = U(0,n), PaddingBottom = U(0,n), PaddingLeft = U(0,n), PaddingRight = U(0,n) }, o) end
-    local function tween(o, goal) TS:Create(o, TweenInfo.new(0.16, Enum.EasingStyle.Quad), goal):Play() end
-    local seq = 0
-    local function order() seq = seq + 1; return seq end
-    local function fire(cb, ...)
-        if not cb then return end
-        task.spawn(function(...) local ok, e = pcall(cb, ...); if not ok then warn("[Xoercy.net] " .. tostring(e)) end end, ...)
-    end
-    local function isPress(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
-    -- geser: fn(delta, posisi) selama ditekan
-    local function drag(handle, begin, move, finish)
-        on(handle.InputBegan, function(i)
-            if not isPress(i) then return end
-            local start = i.Position
-            begin(start)
-            local m, e
-            m = on(UIS.InputChanged, function(j)
-                if j == i or j.UserInputType == Enum.UserInputType.MouseMovement then move(j.Position - start, j.Position) end
-            end)
-            e = on(UIS.InputEnded, function(j)
-                if j == i or (isPress(j) and j.UserInputType == i.UserInputType) then
-                    m:Disconnect(); e:Disconnect()
-                    if finish then finish() end
-                end
-            end)
+    for i, url in ipairs(urls) do
+        Session.Report(("Mengunduh UI (%d/%d)"):format(i, #urls))
+        local job = { done = false }
+        local thread = task.spawn(function()
+            if url == "cache" then
+                job.ok, job.body = pcall(readfile, cacheFile)
+            else
+                job.ok, job.body = pcall(game.HttpGet, game, url)
+            end
+            job.done = true
         end)
-    end
-    local function movable(handle, target, tap)
-        local from, moved
-        drag(handle, function() from, moved = target.Position, false end, function(d)
-            if math.abs(d.X) + math.abs(d.Y) > 6 then moved = true end
-            target.Position = U2(from.X.Scale, from.X.Offset + d.X, from.Y.Scale, from.Y.Offset + d.Y)
-        end, function() if not moved and tap then tap() end end)
-    end
-
-    local Lib = {}
-    local function card(parent, h)
-        return round(new("Frame", { Size = U2(1,0,0,h or 0), AutomaticSize = h and Enum.AutomaticSize.None or Enum.AutomaticSize.Y,
-            BackgroundColor3 = C.card, LayoutOrder = order() }, parent))
-    end
-    local function titles(frame, o, right)
-        local holder = new("Frame", { BackgroundTransparency = 1, Size = U2(1,-right,0,0), AutomaticSize = Enum.AutomaticSize.Y }, frame)
-        list(holder, 2); pad(holder, 9)
-        local t = new("TextLabel", { Size = U2(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y, Text = o.Title or "", LayoutOrder = 1 }, holder)
-        local d = new("TextLabel", { Size = U2(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y, Text = o.Desc or "", TextSize = 11,
-            TextColor3 = C.dim, Visible = (o.Desc or "") ~= "", LayoutOrder = 2 }, holder)
-        return t, d, holder
-    end
-
-    local function container(body, window)
-        local E = {}
-        function E:Paragraph(o)
-            local t, d = titles(card(body), o, 0)
-            return { SetDesc = function(_, s) d.Text = tostring(s); d.Visible = d.Text ~= "" end,
-                SetTitle = function(_, s) t.Text = tostring(s) end }
-        end
-        function E:Button(o)
-            local f = card(body)
-            titles(f, o, 34)
-            new("TextLabel", { Text = "›", TextSize = 20, TextColor3 = C.acc, Position = U2(1,-24,0,7), Size = U2(0,16,0,20) }, f)
-            local hit = new("TextButton", { BackgroundTransparency = 1, Size = U2(1,0,1,0), ZIndex = 3 }, f)
-            on(hit.MouseButton1Click, function()
-                f.BackgroundColor3 = C.hi; tween(f, { BackgroundColor3 = C.card }); fire(o.Callback)
-            end)
-            return {}
-        end
-        function E:Toggle(o)
-            local f = card(body)
-            titles(f, o, 58)
-            local track = round(new("Frame", { Position = U2(1,-50,0,9), Size = U2(0,40,0,22), BackgroundColor3 = C.hi }, f), 11)
-            local knob = round(new("Frame", { Position = U2(0,3,0,3), Size = U2(0,16,0,16), BackgroundColor3 = C.txt }, track), 8)
-            local T = { Value = o.Value == true, Title = o.Title }
-            local function paint()
-                tween(track, { BackgroundColor3 = T.Value and C.ok or C.hi })
-                tween(knob, { Position = U2(0, T.Value and 21 or 3, 0, 3) })
-            end
-            function T:Set(v)
-                v = v == true
-                if v == T.Value then return end
-                T.Value = v; paint(); fire(o.Callback, v)
-            end
-            local hit = new("TextButton", { BackgroundTransparency = 1, Size = U2(1,0,1,0), ZIndex = 3 }, f)
-            on(hit.MouseButton1Click, function() T:Set(not T.Value) end)
-            paint()
-            window.Toggles[#window.Toggles + 1] = T
-            return T
-        end
-        function E:Slider(o)
-            local v, step = o.Value, o.Step or 1
-            local f = card(body)
-            local _, _, holder = titles(f, o, 60)
-            local num = new("TextLabel", { Position = U2(1,-60,0,9), Size = U2(0,50,0,16), TextXAlignment = Enum.TextXAlignment.Right,
-                TextColor3 = C.acc, Text = tostring(v.Default) }, f)
-            local zone = new("TextButton", { BackgroundTransparency = 1, Size = U2(1,0,0,20), LayoutOrder = 3 }, holder)
-            local bar = round(new("Frame", { Position = U2(0,0,0.5,-3), Size = U2(1,50,0,6), BackgroundColor3 = C.hi }, zone), 3)
-            local fill = round(new("Frame", { Size = U2(math.clamp((v.Default - v.Min) / math.max(v.Max - v.Min, 1e-9), 0, 1),0,1,0), BackgroundColor3 = C.acc }, bar), 3)
-            local last = v.Default
-            local function at(pos)
-                local p = math.clamp((pos.X - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
-                local n = math.clamp(v.Min + math.floor((v.Max - v.Min) * p / step + 0.5) * step, v.Min, v.Max)
-                fill.Size = U2((n - v.Min) / math.max(v.Max - v.Min, 1e-9), 0, 1, 0)
-                num.Text = tostring(math.floor(n * 1000 + 0.5) / 1000)
-                if n ~= last then last = n; fire(o.Callback, n) end
-            end
-            local page = body:FindFirstAncestorOfClass("ScrollingFrame")
-            drag(zone, function(p) if page then page.ScrollingEnabled = false end; at(p) end,
-                function(_, p) at(p) end, function() if page then page.ScrollingEnabled = true end end)
-            return {}
-        end
-        function E:Input(o)
-            local f = card(body)
-            local _, _, holder = titles(f, o, 0)
-            local box = round(new("TextBox", { Size = U2(1,0,0,28), BackgroundColor3 = C.bg, Text = o.Value or "",
-                PlaceholderText = o.Placeholder or "", ClearTextOnFocus = false, LayoutOrder = 3, ClipsDescendants = true }, holder), 6)
-            local last = box.Text
-            on(box.FocusLost, function(enter)
-                if enter or box.Text ~= last then last = box.Text; fire(o.Callback, box.Text) end
-            end)
-            return {}
-        end
-        function E:Dropdown(o)
-            local f = card(body)
-            local _, _, holder = titles(f, o, 0)
-            local head = round(new("TextButton", { Size = U2(1,0,0,28), BackgroundColor3 = C.bg, LayoutOrder = 3,
-                TextTruncate = Enum.TextTruncate.AtEnd }, holder), 6)
-            local panel = new("Frame", { BackgroundTransparency = 1, Size = U2(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y, Visible = false, LayoutOrder = 4 }, holder)
-            list(panel, 4)
-            local search = round(new("TextBox", { Size = U2(1,0,0,26), BackgroundColor3 = C.bg, Text = "", PlaceholderText = "Cari...", ClearTextOnFocus = false, LayoutOrder = 1 }, panel), 6)
-            local scroll = new("ScrollingFrame", { Size = U2(1,0,0,0), BackgroundTransparency = 1, ScrollBarThickness = 3, LayoutOrder = 2,
-                CanvasSize = U2(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, panel)
-            list(scroll, 3)
-            local values, picked, D = o.Values or {}, {}, {}
-            local init = o.Value
-            for _, x in ipairs(type(init) == "table" and init or { init }) do picked[x] = true end
-            local function chosen()
-                local out = {}
-                for _, x in ipairs(values) do if picked[x] then out[#out + 1] = x end end
-                return out
-            end
-            local function label()
-                local c = chosen()
-                head.Text = "  " .. (#c == 0 and "Pilih..." or (#c == 1 and tostring(c[1]) or (#c .. " dipilih"))) .. "  ▾"
-            end
-            local render
-            local function choose(x)
-                if o.Multi then
-                    if picked[x] and (o.AllowNone or #chosen() > 1) then picked[x] = nil else picked[x] = true end
-                else picked = { [x] = true }; panel.Visible = false end
-                label(); render()
-                if o.Multi then fire(o.Callback, chosen()) else fire(o.Callback, x) end
-            end
-            render = function()
-                if not panel.Visible then return end
-                for _, c in ipairs(scroll:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
-                local q, n = string.lower(search.Text), 0
-                for i, x in ipairs(values) do
-                    if q == "" or string.find(string.lower(tostring(x)), q, 1, true) then
-                        n = n + 1
-                        local b = round(new("TextButton", { Size = U2(1,-6,0,27), Text = tostring(x), LayoutOrder = i,
-                            BackgroundColor3 = picked[x] and C.acc or C.hi }, scroll), 6)
-                        b.MouseButton1Click:Connect(function() choose(x) end)
-                        if n >= 60 then break end
+        local at = os.clock()
+        while not job.done and alive() and os.clock() - at < 12 do task.wait(0.05) end
+        if not alive() then error("Sesi tes sudah diganti / ditutup", 0) end
+        if not job.done then
+            if type(task.cancel) == "function" then pcall(task.cancel, thread) end
+            failures[#failures + 1] = "Jalur " .. i .. ": HTTP melewati 12 detik"
+        elseif not job.ok or type(job.body) ~= "string" or #job.body < 1000 then
+            failures[#failures + 1] = "Jalur " .. i .. ": " .. tostring(job.body):sub(1, 150)
+        else
+            Session.Report("Memuat pustaka UI dari jalur " .. i)
+            local chunk, compileError = loadstring(job.body, "=XoercyWindUI")
+            if chunk then
+                -- Fallback parent hanya untuk pustaka UI ini; fungsi gethui
+                -- global milik executor tidak diubah.
+                if type(getfenv) == "function" and type(setfenv) == "function" then
+                    local okEnv, environment = pcall(getfenv, chunk)
+                    if okEnv and type(environment) == "table" then
+                        local uiEnvironment = setmetatable({
+                            gethui = function() return Session.GuiParent(PlayerGui) end,
+                        }, { __index = environment, __newindex = environment })
+                        pcall(setfenv, chunk, uiEnvironment)
                     end
                 end
-                scroll.Size = U2(1,0,0, math.min(n * 30, 150))
-                search.Visible = #values > 8
-            end
-            on(head.MouseButton1Click, function() panel.Visible = not panel.Visible; render() end)
-            on(search:GetPropertyChangedSignal("Text"), render)
-            function D:Refresh(new_) values = new_ or {}; label(); render() end
-            function D:Select(x) picked = {}; choose(x) end
-            label()
-            return D
-        end
-        function E:Section(o)
-            local f = new("Frame", { BackgroundTransparency = 1, Size = U2(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = order() }, body)
-            list(f, 6)
-            local head = new("TextButton", { Size = U2(1,0,0,24), BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left,
-                Font = Enum.Font.GothamBold, TextColor3 = C.dim, LayoutOrder = order() }, f)
-            local inner = new("Frame", { BackgroundTransparency = 1, Size = U2(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y,
-                Visible = o.Opened == true, LayoutOrder = order() }, f)
-            list(inner, 6)
-            local function paint() head.Text = (inner.Visible and "▾  " or "▸  ") .. string.upper(o.Title or "") end
-            on(head.MouseButton1Click, function() inner.Visible = not inner.Visible; paint() end)
-            paint()
-            return container(inner, window)
-        end
-        return E
-    end
-
-    function Lib:CreateWindow(cfg)
-        gui = new("ScreenGui", { Name = "XoercyMenu", ResetOnSpawn = false, DisplayOrder = 1000000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
-        gui.Parent = Session.GuiParent(PlayerGui)
-        local W = { Closed = false, Destroyed = false, Toggles = {} }
-        root = new("Frame", { AnchorPoint = Vector2.new(0.5,0.5), Position = U2(0.5,0,0.5,0), Size = U2(0,600,0,370), BackgroundColor3 = C.bg, ClipsDescendants = true }, gui)
-        round(root, 14); new("UIStroke", { Color = C.hi, Thickness = 1.5 }, root)
-        local scale = new("UIScale", {}, root)
-        local function fit()
-            local cam = workspace.CurrentCamera
-            if cam then scale.Scale = math.clamp(math.min(cam.ViewportSize.X / 640, cam.ViewportSize.Y / 420), 0.45, 1.15) end
-        end
-        fit()
-        if workspace.CurrentCamera then on(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), fit) end
-        local top = new("Frame", { Size = U2(1,0,0,42), BackgroundColor3 = C.side }, root)
-        new("TextLabel", { Position = U2(0,14,0,0), Size = U2(0,300,1,0), Font = Enum.Font.GothamBold, TextSize = 16, Text = cfg.Title .. "   " .. (cfg.Author or "") }, top)
-        movable(top, root)
-        local open = round(new("TextButton", { Position = U2(0,12,0.3,0), Size = U2(0,108,0,34), BackgroundColor3 = C.acc, Text = cfg.Title, Font = Enum.Font.GothamBold, Visible = false }, gui), 17)
-        local onOpen, onDestroy
-        local function show(v)
-            W.Closed = not v; root.Visible = v; open.Visible = not v
-            if v and onOpen then fire(onOpen) end
-        end
-        movable(open, open, function() show(true) end)
-        local function topButton(text, x, fn)
-            local b = round(new("TextButton", { Position = U2(1,x,0,7), Size = U2(0,28,0,28), Text = text, BackgroundColor3 = C.hi }, top))
-            on(b.MouseButton1Click, function() fn(b) end)
-        end
-        topButton("—", -72, function() show(false) end)
-        local armed = 0
-        topButton("✕", -38, function()
-            if os.clock() - armed < 3 then W:Destroy() else armed = os.clock(); Lib:Notify({ Title = "Tutup script?", Content = "Tekan ✕ sekali lagi" }) end
-        end)
-        on(UIS.InputBegan, function(i, busy) if not busy and i.KeyCode == cfg.ToggleKey then show(W.Closed) end end)
-        local function scroller(props)
-            local s = new("ScrollingFrame", props, root)
-            s.BorderSizePixel, s.ScrollBarThickness, s.CanvasSize, s.AutomaticCanvasSize = 0, 3, U2(), Enum.AutomaticSize.Y
-            s.ScrollingDirection = Enum.ScrollingDirection.Y
-            list(s); pad(s, 8)
-            return s
-        end
-        local side = scroller({ Position = U2(0,0,0,42), Size = U2(0,150,1,-42), BackgroundColor3 = C.side })
-        local tabs = {}
-        local function select(tab)
-            for _, t in ipairs(tabs) do
-                t.obj.Selected = t.obj == tab
-                t.page.Visible = t.obj.Selected
-                t.button.BackgroundColor3 = t.obj.Selected and C.acc or C.side
+                local ok, library = pcall(chunk)
+                if ok and type(library) == "table" and type(library.CreateWindow) == "function" then
+                    if url == pinned and type(writefile) == "function" then pcall(writefile, cacheFile, job.body) end
+                    return library
+                end
+                failures[#failures + 1] = "Jalur " .. i .. ": " .. tostring(library):sub(1, 180)
+            else
+                failures[#failures + 1] = "Jalur " .. i .. ": " .. tostring(compileError):sub(1, 180)
             end
         end
-        local function addTab(parent, o)
-            local b = round(new("TextButton", { Size = U2(1,0,0,30), Text = "  " .. o.Title, TextXAlignment = Enum.TextXAlignment.Left,
-                BackgroundColor3 = C.side, LayoutOrder = order() }, parent), 7)
-            local page = scroller({ Position = U2(0,150,0,42), Size = U2(1,-150,1,-42), BackgroundTransparency = 1, Visible = false })
-            local obj = container(page, W)
-            obj.Selected = false
-            tabs[#tabs + 1] = { obj = obj, page = page, button = b }
-            on(b.MouseButton1Click, function() select(obj); page.CanvasPosition = Vector2.new() end)
-            if #tabs == 1 then select(obj) end
-            return obj
-        end
-        function W:Tab(o) return addTab(side, o) end
-        function W:Section(o)
-            local g = new("Frame", { BackgroundTransparency = 1, Size = U2(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = order() }, side)
-            list(g, 3)
-            new("TextLabel", { Size = U2(1,0,0,20), Text = string.upper(o.Title), TextSize = 10, Font = Enum.Font.GothamBold, TextColor3 = C.dim, LayoutOrder = 0 }, g)
-            return { Tab = function(_, t) return addTab(g, t) end }
-        end
-        function W:Open() show(true) end
-        function W:OnOpen(fn) onOpen = fn end
-        function W:OnDestroy(fn) onDestroy = fn end
-        function W:EditOpenButton() end
-        function W:Destroy()
-            if W.Destroyed then return end
-            W.Destroyed = true
-            if onDestroy then pcall(onDestroy) end
-            for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-            gui:Destroy()
-        end
-        local hud = round(new("Frame", { AnchorPoint = Vector2.new(0.5,0), Position = U2(0.5,0,0,8), Size = U2(0,300,0,30), BackgroundColor3 = C.bg, BackgroundTransparency = 0.12 }, gui), 15)
-        hudDot = round(new("Frame", { Position = U2(0,11,0.5,-5), Size = U2(0,10,0,10), BackgroundColor3 = C.dim }, hud), 5)
-        hudText = new("TextLabel", { Position = U2(0,29,0,0), Size = U2(1,-38,1,0), TextSize = 12, TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd, Text = "Menyiapkan..." }, hud)
-        movable(hud, hud)
-        toasts = new("Frame", { AnchorPoint = Vector2.new(1,1), Position = U2(1,-10,1,-10), Size = U2(0,250,0.7,0), BackgroundTransparency = 1 }, gui)
-        new("UIListLayout", { Padding = U(0,6), VerticalAlignment = Enum.VerticalAlignment.Bottom, SortOrder = Enum.SortOrder.LayoutOrder }, toasts)
-        return W
     end
-    function Lib:Status(text, active)
-        if not hudText or not hudText.Parent then return end
-        hudText.Text = text
-        hudDot.BackgroundColor3 = active and C.ok or C.dim
-    end
-    function Lib:Notify(o)
-        if not toasts or not toasts.Parent then return end
-        local old = {}
-        for _, c in ipairs(toasts:GetChildren()) do if c:IsA("Frame") then old[#old + 1] = c end end
-        if #old >= 4 then table.sort(old, function(a, b) return a.LayoutOrder < b.LayoutOrder end); old[1]:Destroy() end
-        local f = card(toasts)
-        titles(f, { Title = o.Title, Desc = o.Content }, 0)
-        new("UIStroke", { Color = C.acc }, f)
-        task.delay(o.Duration or 3, function() f:Destroy() end)
-    end
-    function Lib:Popup(o)
-        local f = card(gui)
-        f.AnchorPoint, f.Position, f.Size = Vector2.new(0.5,0.5), U2(0.5,0,0.5,0), U2(0,300,0,0)
-        list(f, 6); pad(f, 12)
-        new("TextLabel", { Size = U2(1,0,0,0), AutomaticSize = Enum.AutomaticSize.Y, Text = o.Title .. "\n" .. o.Content, LayoutOrder = 0 }, f)
-        for i, b in ipairs(o.Buttons) do
-            local x = round(new("TextButton", { Size = U2(1,0,0,30), Text = b.Title, BackgroundColor3 = C.acc, LayoutOrder = i }, f))
-            on(x.MouseButton1Click, function() f:Destroy(); fire(b.Callback) end)
-        end
-    end
-    return Lib
+    error("WindUI gagal dimuat. " .. table.concat(failures, " | "), 0)
 end)()
+
+---------------------------------------------------------------------
+-- PENGATURAN & DATA
+---------------------------------------------------------------------
+local State = {
+    Running = false,
+    Mode = "Place + Break",       -- "Place + Break" | "Break saja" | "Place saja"
+    PlaceMs = 250,                -- jeda setelah tiap place
+    BreakMs = 220,                -- jeda tiap pukulan (normal 220)
+    AfterBreakMs = 300,           -- jeda setelah block hancur
+    HitsOverride = 0,             -- jumlah pukulan manual (0 = otomatis)
+    BreakBackground = true,       -- selalu ikut pecah background (tanpa tombol)
+    MultiTarget = 1,              -- jumlah tile dipukul bergantian (1 = biasa)
+    SelectedId = nil,
+    Offsets = {},                 -- tile yang dipilih di Grid
+    CalibX = 0,
+    CalibY = 0,
+    AntiAfk = true,
+    MutePunch = true,
+    Visual = true,                -- animasi tangan saat break / place / tanam / panen (tampilan saja)
+    LiteMode = false,
+    AutoCollect = true,           -- ambil drop di tile yang dipilih
+    CollectAround = false,        -- ambil drop di sekitar karakter (radius) kapan saja
+    CollectRadius = 3,            -- jari-jari collect (tile), dipakai mode Remote
+    CollectMode = "Sentuhan",     -- "Sentuhan" (badan, seperti main manual) / "Remote" (ambil dari jauh, cara lama)
+    Override = nil,               -- Pabrik memakai tile & block sendiri
+    Quiet = false,                -- tanpa notifikasi (dipakai Pabrik)
+    Cycles = 0,
+    Placed = 0,
+    Broken = 0,
+    Collected = 0,                -- jumlah drop yang diambil
+    CollectFail = 0,              -- jumlah drop yang ditolak server
+    LastAction = "-",
+    SeedDrop = false,             -- seed hasil break sudah banyak -> drop ke titik drop
+    SeedDropAt = 190,             -- drop kalau seed sudah sebanyak ini
+    SeedKeep = 0,                 -- seed yang disisakan
+    BlockDrop = false,            -- drop block yang dipilih ke titik drop
+    BlockDropAt = 190,            -- drop block kalau sudah sebanyak ini (0 = mati)
+    BlockKeep = 0,                -- block yang disisakan
+    BlockPoint = {},              -- [blockId] = { x, y, world } koordinat khusus block
+    Dropped = 0,
+    DropPause = false,            -- Auto Farm dijeda sementara (sedang pergi drop)
+}
+
+local Misc = {
+    Speed = 100,      -- walkspeed % (100 = normal)
+    InfJump = false,
+    Ghost = false,    -- fly + tembus block
+    UpHeld = false,   -- tombol ▲ di layar ditahan
+    DownHeld = false, -- tombol ▼ di layar ditahan
+    CustomName = true,          -- watermark nama (selalu aktif, mati hanya saat script ditutup)
+    NameText = "Xoercy.net",  -- teks watermark
+}
+
+-- Auto Clear World
+local Clear = {
+    Running = false,
+    IncludeBg = true,         -- ikut pecah background
+    UseBlock = true,          -- taruh block kalau tidak ada pijakan
+    ScaffoldId = nil,         -- block yang dipakai untuk pijakan
+    Collect = true,           -- ambil drop tiap habis pecah
+    Sweep = "Kiri → Kanan",   -- "Kiri → Kanan" atau "Zig-zag"
+    Skip = {},                -- tile yang dilewati sementara
+    TopRow = -1,              -- baris yang sedang dibersihkan
+    DirRow = nil,             -- arah zig-zag untuk baris ini
+    Dir = nil,
+    Broken = 0,
+    Remaining = -1,
+    Status = "-",
+}
+
+-- Auto Splice: tanam Seed A lalu splice Seed B
+local Splice = {
+    Running = false,
+    Roam = true,        -- keliling world pakai A* (false = hanya tile Grid)
+    Roaming = false,
+    A = nil,
+    B = nil,
+    Ms = 300,
+    Made = 0,
+    Planted = 0,
+    Fail = {},
+    Skip = {},
+    Status = "-",
+    Row = {},           -- baris yang sedang dikerjakan (rapi per baris)
+}
+
+-- Lahan (farm world): baris block dari atas ke bawah
+local Land = {
+    X0 = 0, X1 = 99,  -- kolom awal & akhir
+    Y0 = 2,           -- baris block paling atas
+    Gap = 2,          -- jarak antar baris (2 = ada 1 tile kosong untuk pohon)
+    Rows = 10,        -- jumlah baris
+    Stairs = true,    -- ujung baris dibuka bergantian kiri/kanan (jalan naik-turun seperti tangga)
+}
+
+-- Bangun Lahan
+local Build = {
+    Running = false,
+    BlockId = nil,
+    UseBlock = true,     -- boleh taruh block pijakan kalau baris pertama tidak terjangkau
+    Produce = true,      -- block kurang -> produksi dulu (tanam & panen) sampai cukup
+    ThenPabrik = false,  -- selesai -> langsung jalankan Pabrik
+    Placed = 0,
+    Phase = "-",
+    Status = "-",
+    Skip = {},
+    FieldSkip = {},      -- tile panen / tanam yang dilewati sementara (produksi block)
+    Row = {},            -- baris tanam produksi yang sedang dikerjakan
+    Harvested = 0,
+    Planted = 0,
+    Dug = 0,             -- tile yang digali (block + background)
+    Carved = {},         -- [idx] = true: block-nya digali Bangun Lahan (background ikut dipecah)
+    Surface = nil,       -- y permukaan tanah asli (di bawahnya background ikut dipecah)
+    Under = {},          -- [baris] = waktu: sementara pasang dari bawah (tidak bisa naik ke baris itu)
+    BreakTimes = {},     -- tile yang terus balik lagi setelah digali
+    LavaSkip = {},       -- jeda singkat hanya jika pukulan lava gagal
+    LavaCleared = 0,
+    PunchMs = 200,       -- jeda tangan Dirt Farm; tidak mengubah Auto Farm / Pabrik
+    Reserve = 0,         -- block yang tidak boleh dipasang (disisakan untuk bikin seed)
+    RESERVE = 10,        -- sisakan block segini saat produksi
+    BreakX = -1, BreakY = -1, -- posisi break produksi (belum diatur = otomatis di ujung kanan baris)
+    Tiles = {},          -- tile break produksi, relatif ke posisi break ("dx,dy") (Grid mode Lahan)
+}
+
+-- Vending: isi stock dari drop / kosongkan sampai habis
+local Vend = {
+    Running = false,
+    Mode = "Isi stock dari drop",  -- atau "Kosongkan sampai habis"
+    Point = "",                    -- titik drop vending: "WORLD" / "WORLD:ID" (kosong = world ini)
+    Status = "-",
+    Stocked = 0, Taken = 0, Dropped = 0,
+    Picked = {},                   -- [id] = jumlah hasil pungut yang belum masuk vending
+    Items = {},                    -- item yang boleh diambil / di-stock / dikosongkan (kosong = semua)
+    Kind = "Semua",                -- "Semua" / "Block saja" / "Seed saja"
+    Seen = {},                     -- item yang pernah terlihat (vending, tas, drop) untuk daftar pilihan
+    DropX = -1, DropY = -1,        -- posisi berdiri di titik drop vending (-1 = titik kedatangan)
+    Carry = {},                    -- [id] = jumlah yang diambil dari vending (mode kosongkan)
+}
+
+-- Pabrik: break block -> tanam seed -> panen -> break lagi, seed lebihan di-drop
+local Pabrik = {
+    Running = false,
+    SeedId = nil,
+    BlockId = nil,
+    WholeWorld = false,  -- tanam & panen di seluruh world (bukan hanya lahan)
+    Tiles = {},          -- tile break, relatif ke posisi break ("dx,dy")
+    BreakX = -1, BreakY = -1,
+    BreakSec = 60,       -- lama 1 sesi break sebelum cek pohon lagi
+    Drop = true,
+    Keep = 50,           -- seed yang disisakan untuk ditanam lagi
+    DropAt = 200,        -- drop kalau seed sudah sebanyak ini
+    DropWorld = "",      -- "" = world ini | "WORLD" | "WORLD:ID"
+    DropX = -1, DropY = -1,
+    Harvested = 0,
+    Planted = 0,
+    Dropped = 0,
+    Skip = {},
+    Status = "-",
+    Traveling = false,
+    Home = "",
+    Zone = nil,          -- tempat drop (tidak ikut di-collect), dipakai semua fitur drop
+    Row = {},            -- baris tanam yang sedang dikerjakan
+}
+
+local Guard = {
+    On = false,
+    Who = "Staff (Mod/Dev)",   -- "Staff (Mod/Dev)" | "Semua pemain"
+    StopAll = true,            -- diam semua aktivitas
+    Leave = false,             -- keluar world
+    AutoBack = true,           -- lanjut lagi setelah aman
+    BackSec = 60,              -- (keluar world) tunggu sebelum masuk lagi
+    CalmSec = 5,               -- (diam) tunggu sepi dulu sebelum lanjut
+    Mode = "idle",             -- idle | pause | away | out | back
+    Allow = {},                -- pemain biasa yang sudah ada saat Penjaga dinyalakan (diabaikan)
+    Alerted = {},              -- sudah diberi peringatan
+    Saved = nil,               -- aktivitas sebelum dihentikan
+    Token = 0,
+    BackAt = 0,
+    CalmAt = nil,
+    LeftFg = nil,
+    BackText = nil,
+    Status = "Mati",
+    Detected = 0,
+}
+
+-- Farmer: panen & tanam otomatis
+local Farmer = {
+    Running = false,
+    Harvest = true,
+    HarvestOnly = true, -- fokus panen sampai Auto Plant diaktifkan sendiri
+    Plant = false,
+    Collect = true,
+    UseBlock = false,   -- taruh block kalau tidak ada jalan
+    ScaffoldId = nil,
+    HarvestMs = 250,    -- jeda setelah tiap panen
+    PlantMs = 250,      -- jeda setelah tiap tanam
+    SeedId = nil,
+    Skip = {},
+    Harvested = 0,
+    Planted = 0,
+    Status = "-",
+    Drop = false,       -- Farmer menyimpan hasil; tidak memakai auto drop
+    DropAt = 190,       -- drop kalau item hasil panen sudah sebanyak ini
+    Keep = 50,          -- seed tanam yang disisakan
+    Dropped = 0,
+    Got = {},           -- seed pohon yang pernah dipanen (untuk cari item hasil panen)
+    Row = {},           -- baris tanam yang sedang dikerjakan (tanam rapi per baris)
+}
+
+-- Tombol gerak buatan (dipakai Clear & Farmer)
+local AutoInput = { active = false, left = false, right = false, jump = false, down = false }
+
+-- Auto Chat
+local Spam = {
+    On = false,
+    Texts = {},         -- daftar pesan, dikirim bergantian
+    IntervalSec = 6,
+    Index = 1,
+    Sent = 0,
+    Last = "-",
+}
+
+local Refs = {
+    World = nil,      -- data world (fg, bg, ukuran)
+    Inv = nil,        -- inventori
+    SetTile = nil,    -- fungsi place game
+    State = nil,      -- posisi karakter
+    Punch = nil,      -- fungsi pukul game
+    Particles = {},   -- particle (untuk mode Lite)
+    Menu = nil,       -- menu game (keluar / masuk world)
+    Gems = nil,       -- update angka gems
+    Hud = nil,        -- jangkauan pukul & place
+    Trees = nil,      -- data pohon (waktu tanam)
+    Others = nil,     -- daftar pemain lain di world (untuk Penjaga)
+}
+
+-- Daftar drop di world (diambil dari game)
+local Drops = { list = nil, update = nil, brokeAt = {} }
+-- Animasi aksi: fungsi gambar tangan game + nomor upvalue "aksi terakhir" (diisi saat hubungkan)
+local Anim = { fn = nil, idx = nil, set = nil }
+local DropFailUntil = {}   -- drop yang ditolak, dicoba lagi nanti
+
+local UI = { Tabs = {} }
+
+-- Status tersembunyi tidak perlu menghitung isi world atau membangun ulang menu.
+function UI.menuOpen()
+    local window = UI.Window
+    return alive() and window ~= nil and window.Closed ~= true and window.Destroyed ~= true
+end
+
+function UI.visible(tabName)
+    if not UI.menuOpen() then return false end
+    local tab = UI.Tabs[tabName]
+    if not tab then return false end
+    -- WindUI lama yang tidak mengekspos Selected tetap bisa memperbarui status.
+    return tab.Selected ~= false
+end
+
+-- Jalankan fn dengan izin penuh. Hasil: ok, err (seperti pcall)
+function UI.ident()
+    local getId = getthreadidentity or get_thread_identity or getidentity or (syn and syn.get_thread_identity)
+    if type(getId) ~= "function" then return nil end
+    local ok, v = pcall(getId)
+    return ok and v or nil
+end
+function UI.exec(fn)
+    local setId = setthreadidentity or set_thread_identity or setidentity or (syn and syn.set_thread_identity)
+    local function elevate()
+        if Session.Ident and type(setId) == "function" then pcall(setId, Session.Ident) end
+    end
+    local co = Session.Exec
+    if co and not Session.ExecBusy and coroutine.status(co) == "suspended" then
+        local job = { fn = function() elevate(); fn() end }
+        Session.ExecBusy = true
+        local okR, errR = coroutine.resume(co, job)
+        if okR then
+            -- Refresh bisa yield. Tunggu hasil sebenarnya, bukan hasil resume pertama.
+            local deadline = os.clock() + 10
+            while not job.done do
+                if not alive() then return false, "Sesi script sudah ditutup" end
+                if os.clock() >= deadline then return false, "Pekerjaan UI belum selesai setelah 10 detik" end
+                task.wait()
+            end
+            return job.ok, job.err
+        end
+        Session.ExecBusy = false
+        return false, tostring(errR)
+    end
+    -- cadangan: jalankan di thread ini (setelah identitasnya dikembalikan)
+    elevate()
+    local ok2, err2 = pcall(fn)
+    if ok2 then return true end
+    return false, tostring(err2)
+end
+UI.Jobs = {}
+function UI.later(key, fn, delay)
+    if not alive() then return end
+    UI.Jobs[key] = { fn = fn, at = os.clock() + (delay or 0) }
+end
+-- Jalankan pekerjaan UI yang sudah waktunya (dipanggil oleh thread INIT, lihat bagian INIT)
+function UI.runJobs()
+    if not alive() then return end
+    local now = os.clock()
+    local due = {}
+    for key, job in pairs(UI.Jobs) do
+        if now >= job.at then due[#due + 1] = key end
+    end
+    for _, key in ipairs(due) do
+        if not alive() then break end
+        local job = UI.Jobs[key]
+        if job and now >= job.at then
+            UI.Jobs[key] = nil
+            local ok, err = pcall(job.fn)
+            if not ok then warn("[Xoercy.net] UI job " .. tostring(key) .. ": " .. tostring(err)) end
+        end
+    end
+end
+local Connections = {}
+Session.StartupConnections = Connections
+local HitCount = {}   -- hitung pukulan (cadangan)
+local PlacedAt = {}   -- kapan tile di-place
+
+---------------------------------------------------------------------
+-- BAHASA (Indonesia / English)
+---------------------------------------------------------------------
+-- Cara kerja:
+--   - Semua teks script ditulis dalam Bahasa Indonesia.
+--   - Kalau English dipilih, I18N.T(teks) menerjemahkan:
+--       1. teks utuh (judul & deskripsi menu) dari daftar EN
+--       2. teks yang berubah-ubah (status, notifikasi) per frasa dari daftar PH
+--   - Menu WindUI dibungkus (I18N.wrap) supaya judul, deskripsi & isi status ikut diterjemahkan.
+local I18N = { Lang = "id", Saved = "id", Ask = true }
+
+do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
+
+I18N.EN = {
+    -- grup sidebar & tab
+    ["Fitur"] = "Features", ["Keamanan"] = "Security", ["Setelan"] = "Setup",
+    ["Pengaturan"] = "Settings", ["Penjaga"] = "Guard", ["Statistik"] = "Stats", ["Tas"] = "Bag",
+    ["Dirt Farm"] = "Dirt Farm", ["Pabrik"] = "Factory", ["Koneksi"] = "Connection",
+    -- kotak
+    ["Kontrol"] = "Controls", ["Mode & Kecepatan"] = "Mode & Speed", ["Kecepatan"] = "Speed",
+    ["Karakter"] = "Character", ["Opsi"] = "Options", ["Pesan"] = "Messages",
+    ["Aksi saat terdeteksi"] = "Action when detected", ["Waktu"] = "Timing", ["Lainnya"] = "Other",
+    ["Quest Harian"] = "Daily Quests", ["Pohon (siap panen)"] = "Trees (ready to harvest)",
+    ["Auto Recycle (buang item)"] = "Auto Recycle (trash items)", ["Bentuk Dirt Farm"] = "Dirt Farm shape",
+    ["Pilihan"] = "Options", ["Posisi & tile break"] = "Break position & tiles",
+    ["Koreksi posisi"] = "Position correction", ["Yang dikirim"] = "What to send",
+    -- Farm
+    ["Bisa juga lewat tombol START di Grid"] = "Can also use the START button in the Grid",
+    ["Ambil drop di tile yang dipilih"] = "Pick up drops on the selected tiles",
+    ["Collect di sekitar karakter"] = "Collect around character",
+    ["Ambil semua drop dalam radius, kapan saja"] = "Pick up all drops within the radius, anytime",
+    ["Radius collect (tile)"] = "Collect radius (tiles)",
+    ["Dipakai juga Clear, Farmer, Splice & Pabrik. Terlalu jauh bisa ditolak server"] =
+        "Also used by Clear, Farmer, Splice & Factory. Too far may be rejected by the server",
+    ["Buka Grid Tile"] = "Open Tile Grid",
+    ["Kotak 5x5, tengah = karakter"] = "5x5 grid, center = character",
+    -- Clear
+    ["Status Clear"] = "Clear Status",
+    ["Bersihkan dari baris atas ke bawah"] = "Clear from the top row down",
+    ["Arah sapu"] = "Sweep direction",
+    ["Zig-zag lebih cepat (tidak balik ke kiri)"] = "Zig-zag is faster (no going back left)",
+    ["Pakai block pijakan"] = "Use scaffold blocks",
+    ["Taruh block untuk lewat jurang / naik ke block melayang"] = "Place blocks to cross gaps / reach floating blocks",
+    ["Block pijakan"] = "Scaffold block",
+    ["Block yang dipakai untuk pijakan"] = "Block used as scaffold",
+    ["Auto collect tiap habis pecah"] = "Auto collect after each break",
+    ["Ambil drop di sekitar karakter"] = "Pick up drops around the character",
+    ["Reset tile yang dilewati"] = "Reset skipped tiles",
+    ["Coba lagi tile yang tadi gagal"] = "Retry tiles that failed",
+    -- Farmer
+    ["Status Farmer"] = "Farmer Status",
+    ["Jalankan Farmer"] = "Run Farmer",
+    ["Panen pohon siap & tanam seed otomatis"] = "Harvest ready trees & plant seeds automatically",
+    ["Seed untuk ditanam"] = "Seed to plant",
+    ["Hanya seed yang ada di inventori"] = "Only seeds in your inventory",
+    ["Refresh daftar seed"] = "Refresh seed list",
+    ["Hanya pohon yang sudah siap"] = "Only trees that are ready",
+    ["Tanam di atas block yang kosong"] = "Plant on top of empty blocks",
+    ["Ambil hasil panen di sekitar karakter"] = "Pick up harvest drops around the character",
+    ["Jeda setelah tiap panen"] = "Delay after each harvest",
+    ["Jeda setelah tiap tanam seed"] = "Delay after each seed planted",
+    ["Taruh block kalau tidak ada jalan (block tetap tertinggal)"] = "Place blocks when there is no path (blocks stay behind)",
+    -- Speed & opsi
+    ["Place semua tile dulu, lalu break"] = "Place all tiles first, then break",
+    ["Jeda setelah tiap place"] = "Delay after each place",
+    ["Jeda tiap pukulan (normal 220). Dipakai juga Clear"] = "Delay per hit (normal 220). Also used by Clear",
+    ["Auto Farm: tile dipukul bergantian (seperti 2 jari). Pakai Rayman's Fist = 2-3 tile segaris sekali pukul"] =
+        "Auto Farm: tiles are hit in turns (like 2 fingers). With Rayman's Fist = 2-3 tiles in a line per punch",
+    ["Jeda setelah hancur (ms)"] = "Delay after break (ms)",
+    ["Tunggu sebelum lanjut ke tile berikutnya"] = "Wait before moving to the next tile",
+    ["Mode Lite"] = "Lite Mode",
+    ["Matikan particle & suara (HP low-end)"] = "Turn off particles & sounds (low-end phones)",
+    ["Mute suara pukulan"] = "Mute punch sounds",
+    ["Pukulan per block (cadangan)"] = "Hits per block (fallback)",
+    ["Dipakai kalau 'Pukul: TIDAK'. 0 = otomatis"] = "Used when 'Punch: NO'. 0 = automatic",
+    ["Pilih Block"] = "Select Block",
+    ["Hanya item yang bisa di-place"] = "Only placeable items",
+    ["Refresh daftar"] = "Refresh list",
+    ["Lompat di udara (bisa kena rollback)"] = "Jump mid-air (may get rolled back)",
+    ["Fly + Tembus Block"] = "Fly + Noclip",
+    ["Tembus block, pakai tombol ▲/▼ (bisa kena rollback)"] = "Pass through blocks, use the ▲/▼ buttons (may get rolled back)",
+    ["Bahasa / Language"] = "Language / Bahasa",
+    ["Titik Drop"] = "Drop Point", ["Atur titik drop"] = "Set drop point", ["Drop otomatis"] = "Auto drop",
+    ["Seed sudah banyak: jeda, drop ke titik drop (tab Titik Drop), balik ke posisi farm"] =
+        "Too many seeds: pause, drop at the drop point (Drop Point tab), return to farm position",
+    ["Seed dari block yang dipilih"] = "Seeds of the selected block",
+    ["Drop kalau hampir penuh"] = "Drop when almost full",
+    ["Hasil panen (block & seed) dibawa ke titik drop (tab Titik Drop)"] =
+        "Harvest items (blocks & seeds) are taken to the drop point (Drop Point tab)",
+    ["Drop kalau item sudah"] = "Drop when an item reaches",
+    ["Maksimal 200 per item"] = "Max 200 per item",
+    ["Sisakan seed tanam"] = "Seeds to keep for planting",
+    ["Seed yang dipilih untuk ditanam tidak di-drop semua"] = "The planting seed is not dropped completely",
+    ["Ke titik drop (tab Titik Drop)"] = "To the drop point (Drop Point tab)",
+    ["Block kurang diproduksi dulu, lalu dipasang dari atas seperti ular (tanpa pijakan)"] =
+        "Missing blocks are produced first, then placed from the top like a snake (no scaffolding)",
+    ["Gali dulu dari permukaan sampai bawah, lalu pasang baris naik sampai atas (baris jadi jembatan). Block habis: produksi 1 baris"] =
+        "Digs from the surface down to the bottom first, then places rows upward to the top (each row is its own bridge). Out of blocks: produces on 1 row",
+    ["Baris block paling atas. Baris di bawahnya otomatis sampai di atas bedrock (tanah digali)"] =
+        "Top block row. Rows below go automatically down to just above bedrock (dirt is dug out)",
+    ["Berdiri di atas block pertama baris paling atas, lalu tekan (tangga kiri di sebelah kirinya)"] =
+        "Stand on the first block of the top row, then press (left stairs go to its left)",
+    ["Baris block paling atas. Baris di bawahnya dibuat otomatis sampai tanah"] =
+        "Top block row. Rows below are made automatically down to the ground",
+    ["Ganti bahasa, lalu execute ulang"] = "Change language, then re-execute",
+    ["Mode collect"] = "Collect mode", ["Sentuhan"] = "Touch",
+    ["Berlaku untuk semua fitur. Sentuhan = seperti main manual. Remote = ambil dari jauh (cara lama, cepat)"] =
+        "Applies to all features. Touch = like manual play. Remote = picks up from a distance (old method, fast)",
+    ["Ambil drop di semua tile grid (caranya ikut Mode collect)"] = "Pick up drops on all grid tiles (method follows Collect mode)",
+    ["Radius collect (mode Remote)"] = "Collect radius (Remote mode)",
+    ["Jarak ambil drop di sekitar karakter (tile)"] = "Pickup distance around the character (tiles)",
+    ["Animasi aksi"] = "Action animation",
+    ["Tangan bergerak saat break / place / tanam / panen + efek place. Matikan untuk hemat FPS"] =
+        "Arm moves on break / place / plant / harvest + place effect. Turn off to save FPS",
+    ["Jenis item"] = "Item type",
+    ["Berlaku untuk isi stock (drop yang dipungut) dan kosongkan (vending yang diambil)"] =
+        "Applies to stock (drops picked up) and empty (vendings taken from)",
+    ["Block saja"] = "Blocks only", ["Seed saja"] = "Seeds only",
+    ["Item yang diambil"] = "Items to take",
+    ["Bisa pilih banyak. Kosong = semua item. Daftar: isi vending, tas & drop yang terlihat"] =
+        "Multi-select. Empty = all items. List: vending contents, backpack & seen drops",
+    ["Muat ulang daftar item"] = "Reload item list",
+    ["Pilih item"] = "Pick items",
+    ["Tambah item yang dipegang"] = "Add the held item",
+    ["Pilih item di tas game (dipegang), lalu tekan. Masuk ke daftar item yang diambil"] =
+        "Select an item in the game backpack (held), then press. Adds it to the items to take",
+    ["Hapus pilihan item"] = "Clear item selection",
+    ["Kembali ke semua item"] = "Back to all items",
+    ["Simpan posisi drop vending (posisi karakter)"] = "Save vending drop position (character position)",
+    ["Berdiri di tempat drop (boleh di world titik drop), lalu tekan. Dipakai mode isi stock & kosongkan"] =
+        "Stand at the drop spot (can be in the drop-point world), then press. Used by stock & empty modes",
+    ["Hapus posisi drop vending"] = "Clear vending drop position",
+    ["Drop / tunggu di titik kedatangan (pintu) saja"] = "Drop / wait at the arrival point (door) only",
+    ["Ambil item dari vending, tas & drop di world ini"] = "Read items from vendings, backpack & drops in this world",
+    ["Posisi break produksi = posisi karakter"] = "Production break position = character position",
+    ["Berdiri di tempat break lalu tekan. Tekan lagi di tempat yang sama = kembali otomatis"] =
+        "Stand at the break spot and press. Press again at the same spot = back to automatic",
+    ["Pilih tile break produksi (Grid)"] = "Pick production break tiles (Grid)",
+    ["Grid terbuka dalam mode Dirt Farm (terpisah dari Auto Farm & Pabrik)"] =
+        "Grid opens in Dirt Farm mode (separate from Auto Farm & Factory)",
+    ["Status Vending"] = "Vending Status",
+    ["Jalankan Vending"] = "Run Vending",
+    ["Jalankan di world vending milikmu"] = "Run it in your vending world",
+    ["Titik drop vending"] = "Vending drop point",
+    ["WORLD atau WORLD:ID (kosong = world ini). Isi stock: ambil drop di sini. Kosongkan: drop di sini"] =
+        "WORLD or WORLD:ID (empty = this world). Stock: picks up drops here. Empty: drops here",
+    ["Isi stock dari drop"] = "Stock from drops",
+    ["Kosongkan sampai habis"] = "Empty until done",
+    ["Drop di semua tile grid diambil dengan sentuhan badan (melangkah / lompat), tanpa remote"] =
+        "Drops on every grid tile are picked up by body touch (step / jump), no remote",
+    ["Drop di sekitar disusuri sampai tersentuh badan (tanpa remote)"] =
+        "Nearby drops are walked over until the body touches them (no remote)",
+    -- Chat
+    ["Status Chat"] = "Chat Status",
+    ["Daftar pesan"] = "Message list",
+    ["Pisahkan dengan |   contoh: halo|jual dirt"] = "Separate with |   example: hi|selling dirt",
+    ["pesan 1|pesan 2|pesan 3"] = "message 1|message 2|message 3",
+    ["Interval (detik)"] = "Interval (seconds)",
+    ["Jeda antar pesan (min 3 detik)"] = "Delay between messages (min 3 seconds)",
+    ["Kirim pesan bergantian sesuai urutan"] = "Send messages in order, one after another",
+    ["Kirim 1 pesan sekarang"] = "Send 1 message now",
+    ["Tes kirim pesan berikutnya"] = "Test sending the next message",
+    ["Isi daftar pesan dulu (tekan Enter setelah mengetik)"] = "Fill in the message list first (press Enter after typing)",
+    -- Penjaga
+    ["Status Penjaga"] = "Guard Status",
+    ["Mati"] = "Off",
+    ["Aktifkan Penjaga"] = "Enable Guard",
+    ["Pantau Mod / Dev / pemain yang masuk world"] = "Watch for Mods / Devs / players entering the world",
+    ["Yang dideteksi"] = "Detect",
+    ["Semua pemain: yang sudah ada saat dinyalakan diabaikan"] = "All players: those already here when enabled are ignored",
+    ["Diam semua aktivitas"] = "Pause all activities",
+    ["Keluar world"] = "Leave world",
+    ["Langsung keluar world saat terdeteksi"] = "Leave the world immediately when detected",
+    ["Lanjut otomatis setelah aman"] = "Auto resume when safe",
+    ["Keluar world: masuk lagi, cek, lalu lanjut aktivitas sebelumnya"] = "Leave world: rejoin, check, then resume previous activity",
+    ["Masuk world lagi setelah (detik)"] = "Rejoin world after (seconds)",
+    ["Untuk mode keluar world"] = "For leave-world mode",
+    ["Tunggu aman (detik)"] = "Safe wait (seconds)",
+    ["Untuk mode diam: jeda setelah mereka pergi"] = "For pause mode: delay after they leave",
+    ["Abaikan pemain yang ada sekarang"] = "Ignore players here now",
+    ["Untuk teman / akun sendiri (staff tetap dideteksi)"] = "For friends / alt accounts (staff are still detected)",
+    ["Batalkan tunggu / lanjut"] = "Cancel wait / resume",
+    ["Hentikan proses keluar-masuk & lanjut otomatis"] = "Stop the leave-rejoin process & auto resume",
+    ["Dibatalkan"] = "Cancelled",
+    -- Bonus
+    ["Klaim hadiah quest yang sudah selesai"] = "Claim rewards for finished quests",
+    ["Cek quest sekarang"] = "Check quests now",
+    ["Tukar semua code aktif yang belum dipakai"] = "Redeem all active codes not used yet",
+    ["Cek code sekarang"] = "Check codes now",
+    ["Redeem code manual"] = "Redeem code manually",
+    ["Ketik code lalu tekan Enter"] = "Type a code then press Enter",
+    ["KODE"] = "CODE",
+    -- Growscan
+    ["Info World"] = "World Info",
+    ["Tekan Scan sekarang"] = "Press Scan now",
+    ["Update otomatis tiap 2 detik"] = "Auto update every 2 seconds",
+    ["Scan sekarang"] = "Scan now",
+    ["Cari item"] = "Search item",
+    ["Saring nama item (kosongkan = semua)"] = "Filter item name (empty = all)",
+    ["contoh: seed"] = "example: seed",
+    ["Daftar"] = "List",
+    -- Statistik
+    ["Sesi ini"] = "This session",
+    ["Reset statistik"] = "Reset stats",
+    ["Mulai hitung dari nol"] = "Start counting from zero",
+    ["Kirim ke Discord sekarang"] = "Send to Discord now",
+    ["Perlu webhook di tab Discord"] = "Needs a webhook in the Discord tab",
+    ["Aktifkan webhook Discord dulu"] = "Enable the Discord webhook first",
+    ["Direset"] = "Reset",
+    ["Masuk antrian kirim"] = "Added to send queue",
+    -- Tas
+    ["Item yang dipilih di-recycle otomatis"] = "Selected items are recycled automatically",
+    ["Item yang di-recycle"] = "Items to recycle",
+    ["Bisa pilih banyak. Tool & lock tidak ditampilkan"] = "Multiple allowed. Tools & locks are not shown",
+    ["Recycle kalau jumlah >="] = "Recycle when amount >=",
+    ["200 = hanya saat penuh 1 slot"] = "200 = only when a slot is full",
+    ["Sisakan"] = "Keep",
+    ["Jumlah yang tidak ikut di-recycle"] = "Amount not recycled",
+    ["Refresh daftar item"] = "Refresh item list",
+    ["100 WL -> 1 DL, 100 DL -> 1 BGL (sama seperti game)"] = "100 WL -> 1 DL, 100 DL -> 1 BGL (same as the game)",
+    -- Splice
+    ["Status Splice"] = "Splice Status",
+    ["Tanam Seed A lalu splice Seed B"] = "Plant Seed A then splice Seed B",
+    ["Seed A (ditanam)"] = "Seed A (planted)",
+    ["Seed B (di-splice)"] = "Seed B (spliced)",
+    ["Keliling world (A*)"] = "Roam world (A*)",
+    ["Nyala: jalan ke seluruh world. Mati: hanya tile Grid 5x5"] = "On: walk the whole world. Off: only the 5x5 Grid tiles",
+    ["Jeda tanam / splice (ms)"] = "Plant / splice delay (ms)",
+    -- Lahan
+    ["Status Dirt Farm"] = "Dirt Farm Status",
+    ["Bangun Dirt Farm"] = "Build Dirt Farm",
+    ["Hitung block, produksi kalau kurang, lalu pasang dari baris bawah"] = "Count blocks, produce if short, then place from the bottom row",
+    ["Block Dirt Farm"] = "Dirt Farm block",
+    ["Block padat dari inventori"] = "Solid block from inventory",
+    ["X awal"] = "Start X",
+    ["Kolom paling kiri"] = "Leftmost column",
+    ["X akhir"] = "End X",
+    ["Kolom paling kanan (lebih dari lebar world = sampai ujung)"] = "Rightmost column (beyond world width = to the edge)",
+    ["Y baris atas"] = "Top row Y",
+    ["Baris block paling atas (minimal 1)"] = "Topmost block row (minimum 1)",
+    ["Jarak antar baris"] = "Row spacing",
+    ["2 = y1, y3, y5.. | 3 = y1, y4, y7.. (maks 3 supaya bisa lompat naik)"] = "2 = y1, y3, y5.. | 3 = y1, y4, y7.. (max 3 so you can jump up)",
+    ["Jumlah baris"] = "Number of rows",
+    ["Tangga di pojok kiri-kanan"] = "Stairs at left-right corners",
+    ["Ujung baris dibuka bergantian, jadi bisa turun-naik zig-zag"] = "Row ends open alternately, so you can go up/down in a zig-zag",
+    ["Pakai posisi karakter sebagai pojok kiri-atas"] = "Use character position as top-left corner",
+    ["X awal = kolom karakter, Y baris atas = tile di bawah kaki"] = "Start X = character column, top row Y = tile under the feet",
+    ["Produksi block kalau kurang"] = "Produce blocks if short",
+    ["Tanam & panen seed block itu dulu sampai cukup"] = "Plant & harvest that block's seed first until enough",
+    ["Boleh taruh block pijakan"] = "Allow scaffold blocks",
+    ["Kalau baris paling bawah tidak terjangkau dari tanah"] = "If the bottom row can't be reached from the ground",
+    ["Lanjut Pabrik setelah selesai"] = "Start Factory when finished",
+    -- Pabrik
+    ["Status Pabrik"] = "Factory Status",
+    ["Jalankan Pabrik"] = "Run Factory",
+    ["Break -> tanam -> panen -> break lagi, seed lebihan di-drop"] = "Break -> plant -> harvest -> break again, extra seeds are dropped",
+    ["Seed pabrik"] = "Factory seed",
+    ["Block-nya otomatis (contoh: Dirt Seed -> Dirt)"] = "Block is automatic (example: Dirt Seed -> Dirt)",
+    ["Tanam di seluruh world"] = "Plant in the whole world",
+    ["Mati = hanya di Dirt Farm (tab Dirt Farm)"] = "Off = only on the Dirt Farm (Dirt Farm tab)",
+    ["Pakai posisi sekarang untuk break"] = "Use current position for breaking",
+    ["Berdiri di tempat break, lalu tekan"] = "Stand at the break spot, then press",
+    ["Pilih tile break (Grid)"] = "Select break tiles (Grid)",
+    ["Grid terbuka dalam mode Pabrik (terpisah dari tile Auto Farm)"] = "Grid opens in Factory mode (separate from Auto Farm tiles)",
+    ["Lama 1 sesi break (detik)"] = "Break session length (seconds)",
+    ["Setelah ini cek pohon siap dulu"] = "After this, check for ready trees first",
+    ["Sisakan seed"] = "Seeds to keep",
+    ["Untuk ditanam lagi"] = "For replanting",
+    ["Drop kalau seed sudah"] = "Drop when seeds reach",
+    ["Contoh 200 & sisakan 50 = drop 150"] = "Example 200 & keep 50 = drop 150",
+    ["World drop"] = "Drop world",
+    ["Kosong = world ini | WORLD | WORLD:ID (masuk lewat pintu ID)"] = "Empty = this world | WORLD | WORLD:ID (enter via door ID)",
+    ["Pakai posisi sekarang untuk drop"] = "Use current position for dropping",
+    ["Berdiri di tempat drop (boleh di world lain), lalu tekan"] = "Stand at the drop spot (can be another world), then press",
+    ["Hapus posisi drop"] = "Clear drop position",
+    ["Drop di titik kedatangan (pintu) saja"] = "Drop at the arrival point (door) instead",
+    ["Ada block tapi posisi / tile break belum diatur"] = "Has blocks but break position / tiles are not set",
+    ["Gagal jalan ke posisi break, dicoba lagi nanti"] = "Failed to walk to break position, retrying later",
+    -- Koneksi & config
+    ["Referensi game"] = "Game references",
+    ["Hubungkan ke game"] = "Connect to game",
+    ["Pakai setelah pindah world"] = "Use after changing worlds",
+    ["Simpan pengaturan otomatis, dimuat lagi saat execute"] = "Save settings automatically, loaded again on execute",
+    ["Simpan config sekarang"] = "Save config now",
+    ["Hapus file config, lalu execute ulang"] = "Delete the config file, then re-execute",
+    ["Koreksi posisi X"] = "Position correction X",
+    ["Isi 1 / -1 kalau tile meleset"] = "Enter 1 / -1 if tiles are off",
+    ["Koreksi posisi Y"] = "Position correction Y",
+    ["Masuk lagi & lanjut aktivitas kalau terlempar"] = "Rejoin & resume activity if kicked out",
+    ["Terlempar dari world"] = "Kicked from world",
+    ["World ditutup / di-kick: masuk lagi ke world yang sama"] = "World closed / kicked: rejoin the same world",
+    ["Selalu kembali ke world"] = "Always return to world",
+    ["Kalau berada di luar world (layar pilih world), masuk lagi otomatis"] = "If outside a world (world select screen), rejoin automatically",
+    ["World tujuan"] = "Target world",
+    ["Kosongkan = world terakhir yang kamu masuki"] = "Empty = the last world you entered",
+    ["NAMAWORLD"] = "WORLDNAME",
+    ["Rejoin world sekarang"] = "Rejoin world now",
+    ["Keluar lalu masuk lagi, aktivitas dilanjutkan"] = "Leave and rejoin, activity resumes",
+    ["Disconnect dari server"] = "Disconnected from server",
+    ["Teleport ulang ke game lalu masuk world terakhir"] = "Teleport back to the game and enter the last world",
+    ["Jeda sebelum masuk lagi (detik)"] = "Delay before rejoining (seconds)",
+    ["URL script (untuk rejoin server)"] = "Script URL (for server rejoin)",
+    ["Link raw script ini, supaya jalan lagi setelah teleport. Kosong = pakai autoexec"] =
+        "Raw link of this script, so it runs again after teleport. Empty = use autoexec",
+    ["Sedang proses masuk world, tunggu dulu"] = "Already entering a world, please wait",
+    ["World tujuan belum ada. Isi 'World tujuan' atau masuk world dulu"] = "No target world yet. Fill in 'Target world' or enter a world first",
+    -- Discord
+    ["Notifikasi Discord"] = "Discord Notifications",
+    ["Kirim kabar penting ke channel Discord kamu"] = "Send important updates to your Discord channel",
+    ["URL Webhook"] = "Webhook URL",
+    ["Channel Discord > Edit > Integrasi > Webhook > Salin URL"] = "Discord channel > Edit > Integrations > Webhook > Copy URL",
+    ["Tes kirim"] = "Test send",
+    ["Laporan statistik (menit)"] = "Stats report (minutes)",
+    ["Kirim statistik sesi tiap X menit. 0 = mati"] = "Send session stats every X minutes. 0 = off",
+    ["Mod / Dev / pemain masuk world"] = "Mod / Dev / player entered world",
+    ["Aktivitas berhenti (block habis / error)"] = "Activity stopped (out of blocks / error)",
+    ["Quest diklaim / redeem berhasil"] = "Quest claimed / redeem successful",
+    ["Terlempar / disconnect / masuk lagi"] = "Kicked / disconnected / rejoined",
+    ["Pabrik drop seed / Dirt Farm selesai / berhenti"] = "Factory dropped seeds / Dirt Farm done / stopped",
+    ["Isi URL webhook dulu"] = "Fill in the webhook URL first",
+    ["Pesan tes masuk antrian"] = "Test message queued",
+    ["URL webhook tidak valid"] = "Invalid webhook URL",
+    ["Tes notifikasi dari Xoercy.net"] = "Test notification from Xoercy.net",
+    -- pilihan dropdown
+    ["Kiri → Kanan"] = "Left → Right", ["Semua pemain"] = "All players", ["Semua"] = "All",
+    ["Depan"] = "Front", ["Break saja"] = "Break only", ["Place saja"] = "Place only",
+    ["(memuat...)"] = "(loading...)", ["(inventori kosong)"] = "(inventory empty)",
+    ["(inventori belum terbaca)"] = "(inventory not read yet)",
+    ["(inventori kosong / belum terbaca)"] = "(inventory empty / not read yet)",
+    ["Channel chat world belum ada (masuk world dulu)"] = "World chat channel not found (enter a world first)",
+    ["Daftar pesan kosong"] = "Message list is empty",
+    ["Inventori penuh"] = "Inventory full",
+    ["Tanya bahasa saat execute"] = "Ask language on execute",
+    ["Execute ulang untuk ganti bahasa / Re-execute to apply"] = "Re-execute to apply the new language",
+    ["Munculkan pilihan bahasa tiap execute"] = "Show the language choice on every execute",
+    -- Grid
+    ["Grid Tile"] = "Tile Grid", ["Bersihkan pilihan"] = "Clear selection",
+    ["Tile Break Pabrik"] = "Factory Break Tiles", ["START PABRIK"] = "START FACTORY", ["STOP PABRIK"] = "STOP FACTORY",
+}
+
+-- Frasa untuk teks yang berubah-ubah (status, notifikasi, pesan Discord)
+I18N.PH = {
+    { "Data world belum ketemu", "World data not found" }, { "Data drop belum ketemu", "Drop data not found" },
+    { "Data pohon belum ketemu", "Tree data not found" }, { "Data pohon tidak ketemu", "Tree data not found" },
+    { "Tekan 'Hubungkan ke game'", "Press 'Connect to game'" }, { "Hubungkan ke game", "Connect to game" },
+    { "Kamu belum masuk world", "You are not in a world yet" }, { "belum masuk world", "not in a world yet" },
+    { "tidak di world", "not in a world" },
+    { "Menunggu karakter / world...", "Waiting for character / world..." },
+    { "Menunggu pohon siap", "Waiting for trees to be ready" }, { "Menunggu", "Waiting" },
+    { "Dihentikan karena", "Stopped because" }, { "Dihentikan", "Stopped" }, { "dimulai", "started" },
+    { "hubungkan ulang ke game", "reconnecting to game" },
+    { "Dijeda Penjaga", "Paused by Guard" }, { "Dijeda", "Paused" }, { "Waspada", "Alert" }, { "Ada:", "Present:" },
+    { "Aman", "Safe" }, { "Pemain di world", "Players in world" }, { "Staff online di server", "Staff online on server" },
+    { "Terdeteksi", "Detected" }, { "kali", "times" }, { "tidak ada", "none" },
+    { "pemain diabaikan", "players ignored" },
+    { "Masuk world", "Entered world" }, { "Keluar world", "Leave world" },
+    { "Masuk lagi dalam", "Rejoining in" }, { "Masuk lagi ke", "Rejoining" }, { "Masuk lagi berhasil", "Rejoined" },
+    { "Masuk lagi", "Rejoin" }, { "Masuk ke", "Entering" }, { "Masih ada", "Still here:" }, { "Keluar lagi", "Leaving again" },
+    { "Sudah keluar world", "Already left the world" }, { "lanjut otomatis mati", "auto resume off" },
+    { "Di luar world", "Outside the world" }, { "Mereka sudah pergi", "They left" }, { "Lanjut dalam", "Resuming in" },
+    { "Sudah aman", "Safe now" }, { "World aman", "World is safe" }, { "World sudah beda", "Different world" },
+    { "aktivitas tidak dilanjutkan", "activity not resumed" }, { "aktivitas dilanjutkan", "activity resumed" },
+    { "aktivitas hanya dijeda", "activity only paused" },
+    { "lanjut aktivitas", "resuming activity" }, { "Lanjut aktivitas", "Resuming activity" },
+    { "Gagal balik ke posisi farm", "Failed to return to farm position" },
+    { "Auto Farm tidak dilanjutkan", "Auto Farm not resumed" },
+    { "Jalan balik ke posisi farm", "Walking back to farm position" },
+    { "Jalan ke posisi break", "Walking to break position" }, { "Jalan ke posisi drop", "Walking to drop position" },
+    { "Cari jalan A* ke", "Finding A* path to" }, { "Jalan ke", "Walking to" }, { "Lompati lubang ke", "Jumping gap to" },
+    { "Lompat ke", "Jumping to" }, { "Turun ke", "Dropping down to" }, { "Naik pakai block ke", "Climbing with block to" },
+    { "Taruh block pijakan", "Placing scaffold block" },
+    { "di bawahnya berbahaya", "dangerous below" }, { "di bawahnya jurang", "pit below" },
+    { "Lewati pijakan", "Skip foothold" }, { "Lewati", "Skip" },
+    { "Pukul", "Hit" }, { "Pecah", "Broke" }, { "Panen", "Harvest" }, { "Tanam", "Plant" },
+    { "Pasang Dirt Farm: sisa", "Placing Dirt Farm: remaining" }, { "Pasang", "Place" },
+    { "Gali: sisa", "Digging: remaining" }, { "Gali", "Dig" }, { "Pukul", "Punch" },
+    { "Tile Break Dirt Farm", "Dirt Farm Break Tiles" }, { "START DIRT FARM", "START DIRT FARM" }, { "STOP DIRT FARM", "STOP DIRT FARM" },
+    { "Semua vending item terpilih sudah kosong", "All vendings of the selected items are empty" },
+    { "semua item yang bisa dijual", "all sellable items" },
+    { " - coba lagi", " - retrying" }, { "Tambah stock gagal:", "Adding stock failed:" },
+    { "Menjauh dari drop sendiri supaya bisa dipungut", "Stepping away from own drops so they can be picked up" },
+    { "Item terpilih sudah habis. Tidak diambil (bukan item terpilih):", "Selected items are empty. Not taken (not selected):" },
+    { "Hapus pilihan item untuk ambil semua", "Clear the item selection to take everything" }, { "Cek ulang isi vending...", "Re-checking vending contents..." },
+    { "Daftar item gagal dimuat:", "Item list failed to load:" }, { "tidak terbaca", "not readable" },
+    { "Vending milikmu di", "Your vendings in" },
+    { "Jalan ke posisi drop vending", "Walking to the vending drop position" },
+    { "Tidak bisa jalan ke posisi drop vending", "Can't reach the vending drop position" },
+    { "Tas penuh: atur titik drop vending (WORLD / WORLD:ID / simpan posisi XY)", "Backpack full: set the vending drop point (WORLD / WORLD:ID / save XY position)" },
+    { "Daftar item:", "Item list:" }, { "Item dipilih:", "Item selected:" },
+    { "Pegang dulu block / seed di tas game (bukan tool)", "Hold a block / seed in the game backpack first (not a tool)" },
+    { "Pilihan item dihapus: semua item", "Item selection cleared: all items" },
+    { "Posisi drop vending", "Vending drop position" }, { "Posisi drop vending dihapus", "Vending drop position cleared" },
+    { "(titik kedatangan)", "(arrival point)" }, { "dropdown belum dibuat", "dropdown not created yet" },
+    { "refresh gagal", "refresh failed" }, { "tas", "bag" },
+    { "Vending item terpilih penuh / belum ada yang menjual item terpilih", "Vendings of the selected items are full / none sells them yet" },
+    { "Fungsi animasi game tidak ketemu (tekan 'Hubungkan ke game')", "Game animation function not found (press 'Connect to game')" },
+    { "Animasi", "Animation" }, { "(belum ada item)", "(no items yet)" }, { "| jenis:", "| type:" },
+    { ": semua |", ": all |" }, { "jenis: Semua", "type: All" },
+    { "Block saja", "Blocks only" }, { "Seed saja", "Seeds only" },
+    { "Posisi break produksi", "Production break position" }, { "otomatis", "automatic" },
+    { "kanan karakter, dekat ujung baris", "right of the character, near the row end" },
+    { "grid Dirt Farm", "Dirt Farm grid" }, { "posisi break Dirt Farm", "Dirt Farm break position" },
+    { "Ke vending", "To vending" }, { "): tambah", "): add" }, { "): ambil", "): take" },
+    { "Gagal tambah stock di", "Failed to add stock at" }, { "Tidak bisa ke vending", "Can't reach vending" },
+    { "Semua vending penuh / belum ada vending yang menjual item", "All vendings full / none sells an item yet" },
+    { "Menunggu drop baru di", "Waiting for new drops in" }, { "untuk isi stock", "to restock" },
+    { "Pergi ke titik drop", "Going to drop point" }, { "Gagal ke titik drop", "Failed to reach drop point" },
+    { "Semua vending sudah kosong", "All vendings are empty" }, { "Ambil", "Take" },
+    { "Selesai, ada vending yang gagal diambil", "Done, some vendings could not be emptied" },
+    { "Vending kosong, tapi drop gagal", "Vendings empty, but dropping failed" },
+    { "Tas penuh oleh item lain, kosongkan tas dulu", "Backpack is full of other items, clear it first" },
+    { "Drop gagal", "Drop failed" }, { "Tambah stock gagal terus", "Adding stock keeps failing" },
+    { "Gagal pulang ke world vending", "Failed to return to the vending world" },
+    { "ambil drop", "to pick drops" },
+    { "Tas penuh: atur titik drop vending (WORLD atau WORLD:ID)", "Backpack full: set the vending drop point (WORLD or WORLD:ID)" },
+    { "Tidak ada vending milikmu di world ini (jalankan di world vending)", "No vending of yours in this world (run it in the vending world)" },
+    { "Fungsi vending game tidak ketemu", "Game vending function not found" },
+    { "milikmu di world ini | isi", "yours in this world | stocked" }, { "kosong", "empty" },
+    { "diambil", "taken" },
+    { "tile gali belum terjangkau, dicoba lagi", "dig tiles not reachable yet, retrying" },
+    { "tile gali dilewati", "dig tiles skipped" }, { "Bersihkan drop di Dirt Farm", "Cleaning up drops on the Dirt Farm" },
+    { "Ambil drop block sisa galian", "Picking up leftover dug blocks" },
+    { "Bersihkan drop sisa galian (per baris)", "Cleaning up leftover dug drops (row by row)" },
+    { "Ambil drop sisa di Dirt Farm (per baris)", "Picking up leftover drops on the Dirt Farm (row by row)" },
+    { "Bersihkan drop di Dirt Farm (per baris)", "Cleaning up drops on the Dirt Farm (row by row)" },
+    { "Bersihkan drop baris y", "Cleaning drops on row y" },
+    { "Block habis, produksi 1 baris dulu", "Out of blocks, producing on 1 row first" },
+    { "lanjut pasang", "resuming placing" }, { "sisakan", "keep" }, { "baris y", "row y" },
+    { "Jalan ke posisi pasang-pecah", "Walking to the place-break spot" },
+    { "Naik tangga ke", "Climbing stairs to" }, { "belum terjangkau, dilewati sebentar", "not reachable yet, skipped for a while" },
+    { "Tidak ada baris Dirt Farm (cek X awal / X akhir / Y baris atas)", "No Dirt Farm rows (check start X / end X / top row Y)" },
+    { "Belum ada baris lengkap", "No complete row yet" }, { "seed-nya tidak ketemu", "its seed was not found" },
+    { "celah, tangga, background", "gaps, stairs, background" }, { "selesai", "done" },
+    { "Produksi block", "Producing blocks" }, { "total butuh", "total needed" },
+    { "Dirt Farm selesai", "Dirt Farm finished" }, { "Block cukup", "Enough blocks" }, { "mulai pasang", "starting to place" },
+    { "Block habis, masih kurang", "Out of blocks, still short" }, { "Seed & block habis", "Seeds & blocks used up" },
+    { "tidak ada pohon tumbuh", "no trees growing" }, { "Butuh", "Need" }, { "Seed habis", "Out of seeds" },
+    { "seed-nya tidak ketemu", "its seed was not found" }, { "Block kurang", "Blocks short" },
+    { "Sisa tile belum terjangkau / terhalang, dicoba lagi", "Remaining tiles unreachable / blocked, retrying" },
+    { "Dirt Farm penuh, menunggu", "Dirt Farm is full, waiting" }, { "Bukan di world pabrik", "Not in the factory world" },
+    { "menunggu...", "waiting..." }, { "Pergi ke", "Going to" }, { "untuk drop", "to drop" }, { "Pulang ke", "Returning to" },
+    { "Gagal pulang ke world pabrik", "Failed to return to factory world" }, { "Drop gagal", "Drop failed" },
+    { "tidak bisa drop di posisi ini", "can't drop at this position" },
+    { "tidak bisa jalan ke posisi drop", "can't walk to the drop position" },
+    { "Posisi drop belum diatur", "Drop position not set" }, { "drop dilewati", "drop skipped" },
+    { "Posisi drop dihapus", "Drop position cleared" }, { "Posisi drop", "Drop position" }, { "Posisi break", "Break position" },
+    { "di posisi pabrik", "at the factory position" }, { "Pabrik berhenti", "Factory stopped" },
+    { "Bangun Dirt Farm", "Build Dirt Farm" }, { "Pabrik", "Factory" }, { "Penjaga", "Guard" }, { "Dirt Farm", "Dirt Farm" },
+    { "Gagal masuk lagi ke", "Failed to rejoin" }, { "Gagal masuk", "Failed to enter" }, { "Gagal keluar world", "Failed to leave world" },
+    { "Dicoba lagi nanti", "Will retry later" }, { "dicoba lagi", "retrying" },
+    { "Gagal splice", "Splice failed" }, { "ditolak server", "rejected by server" }, { "Splice jadi", "Spliced into" },
+    { "Menunggu tile Grid kosong (panen dulu pohonnya)", "Waiting for empty Grid tiles (harvest the trees first)" },
+    { "Seed A habis, tidak ada pohon A yang bisa di-splice", "Seed A used up, no A trees to splice" },
+    { "tidak ada tempat tanam / pohon untuk di-splice", "no planting spot / tree to splice" },
+    { "Karakter tidak ditemukan (keluar world?)", "Character not found (left the world?)" },
+    { "di inventori habis", "in inventory is used up" }, { "Auto Farm berhenti", "Auto Farm stopped" },
+    { "Auto Clear berhenti", "Auto Clear stopped" }, { "Farmer berhenti", "Farmer stopped" },
+    { "Inventori penuh", "Inventory full" }, { "tidak bisa diambil lagi", "can't be picked up anymore" },
+    { "Laporan statistik", "Stats report" }, { "Quest diklaim", "Quest claimed" }, { "Redeem berhasil", "Redeem successful" },
+    { "Redeem gagal", "Redeem failed" }, { "Terlempar dari world", "Kicked from world" }, { "Terlempar dari", "Kicked from" },
+    { "Kembali otomatis", "Auto return" }, { "berhasil", "succeeded" },
+    { "Rejoin: menunggu masuk", "Rejoin: waiting to enter" }, { "Rejoin: gagal masuk", "Rejoin: failed to enter" },
+    { "Disconnect dari server", "Disconnected from server" }, { "script tidak di-queue", "script not queued" },
+    { "Berhasil masuk lagi", "Rejoined" }, { "World tujuan", "Target world" },
+    { "Mode diganti, nyalakan lagi", "Mode changed, turn it on again" }, { "World sudah bersih!", "World is clean!" },
+    { "Block pijakan belum dipilih / habis: jalan tanpa block pijakan", "Scaffold block not selected / empty: moving without scaffold" },
+    { "Auto Harvest tidak bisa cek pohon siap", "Auto Harvest can't check ready trees" },
+    { "Aktifkan Auto Harvest atau Auto Plant", "Enable Auto Harvest or Auto Plant" },
+    { "Pilih seed dulu untuk Auto Plant", "Select a seed for Auto Plant first" },
+    { "Pilih seed pabrik dulu", "Select a factory seed first" }, { "Block dari seed ini tidak ketemu", "Block for this seed not found" },
+    { "Atur Dirt Farm dulu", "Set up the Dirt Farm first" }, { "Pilih block padat untuk Dirt Farm", "Select a solid block for the Dirt Farm" },
+    { "Pilih Seed A dan Seed B dulu", "Select Seed A and Seed B first" }, { "Seed A dan Seed B harus beda", "Seed A and Seed B must differ" },
+    { "Kombinasi ini tidak bisa di-splice", "This combination can't be spliced" },
+    { "Pilih tile dulu di Grid Tile", "Select tiles in the Tile Grid first" }, { "Pilih block dari inventori", "Select a block from inventory" },
+    { "Hentikan Auto Farm / Clear / Farmer dulu", "Stop Auto Farm / Clear / Farmer first" },
+    { "atau nyalakan Keliling world", "or turn on Roam world" },
+    { "Kontrol gerak game (WorldMenu.isDown) tidak ketemu", "Game movement control (WorldMenu.isDown) not found" },
+    { "Fungsi pukul game belum ketemu", "Game punch function not found" },
+    { "Seed habis: atur posisi & tile break di tab Pabrik supaya bisa dapat seed", "Out of seeds: set break position & tiles in the Factory tab to get seeds" },
+    { "Config dihapus. Execute ulang untuk default", "Config deleted. Re-execute for defaults" },
+    { "Config dimuat", "Config loaded" }, { "Belum ada config", "No config yet" }, { "Tersimpan", "Saved" },
+    { "Executor tidak bisa simpan file", "Executor can't save files" }, { "Executor tidak bisa hapus file", "Executor can't delete files" },
+    { "Executor tidak punya fungsi request", "Executor has no request function" },
+    { "Gagal simpan file", "Failed to save file" }, { "Gagal hapus file", "Failed to delete file" },
+    { "Gagal kirim", "Failed to send" }, { "Terkirim", "Sent" }, { "Antrian", "Queue" },
+    { "Gagal buka", "Failed to open" }, { "Gagal", "Failed" },
+    -- label status
+    { "BERHENTI", "STOPPED" }, { "JALAN", "RUNNING" }, { "fase", "phase" }, { "PANEN", "HARVEST" }, { "TANAM", "PLANT" },
+    { "TUNGGU", "WAIT" }, { "TIDAK terbaca (harvest mati)", "NOT readable (harvest off)" }, { "terbaca", "readable" },
+    { "TIDAK", "NO" }, { "cadangan", "fallback" }, { "Inventori", "Inventory" }, { "Posisi", "Position" },
+    { "Karakter", "Character" }, { "Aksi", "Action" }, { "Baris", "Row" }, { "Pohon", "Trees" }, { "Pijakan", "Scaffold" },
+    { "Pemain", "Players" }, { "belum dipilih", "not selected" }, { "belum diatur", "not set" }, { "ditolak", "rejected" },
+    { "Bentuk", "Shape" }, { "baris", "rows" }, { "jarak", "spacing" }, { "tangga", "stairs" }, { "punya", "have" },
+    { "butuh", "need" }, { "kurang", "short" }, { "cukup", "enough" }, { "Terpasang", "Placed" },
+    { "terhalang block lain", "blocked by other blocks" }, { "Celah tanam terisi block", "Planting gaps filled with blocks" },
+    { "bersihkan dulu", "clear it first" }, { "Celah tanam: bersih", "Planting gaps: clear" }, { "Seed block", "Block seed" },
+    { "Hasil", "Result" }, { "panen", "harvest" }, { "tanam", "plant" }, { "di-drop", "dropped" }, { "sisakan", "keep" },
+    { "drop saat", "drop at" }, { "world ini", "this world" }, { "pintu", "door" }, { "Lama sesi", "Session time" },
+    { "Block pecah", "Blocks broken" }, { "Block di-place", "Blocks placed" }, { "Drop diambil", "Drops collected" },
+    { "Item terbanyak", "Top items" }, { "Selesai", "Done" }, { "diklaim script", "claimed by script" },
+    { "Quest baru dalam", "New quests in" }, { "Quest belum bisa diambil", "Quests not available yet" },
+    { "Gagal ambil quest", "Failed to get quests" }, { "Gagal ambil daftar code", "Failed to get code list" },
+    { "Pesan terakhir", "Last message" }, { "Cek lagi dalam", "Checking again in" }, { "detik", "seconds" },
+    { "Auto klaim mati", "Auto claim off" }, { "Code aktif", "Active codes" }, { "sudah ditukar", "redeemed" },
+    { "ditukar script", "redeemed by script" }, { "Auto redeem mati", "Auto redeem off" },
+    { "Redeem sedang ditutup", "Redeem is closed" }, { "Block depan", "Front blocks" }, { "tumpukan", "piles" },
+    { "siap panen", "ready" }, { "tumbuh", "growing" }, { "Scan terakhir", "Last scan" }, { "siap", "ready" },
+    { "berikut", "next" }, { "Tidak ada yang cocok", "No matches" }, { "Kosong", "Empty" }, { "Tidak ada pohon", "No trees" },
+    { "item lain", "more items" }, { "jenis lain", "more types" }, { "pakai Cari item", "use Search item" },
+    { "(pohon)", "(tree)" }, { "Di-recycle", "Recycled" }, { "Item dipilih", "Items selected" }, { "Ditanam", "Planted" },
+    { "tidak bisa di-splice", "can't be spliced" }, { "Pilih Seed A dan Seed B", "Select Seed A and Seed B" },
+    { "Menghitung...", "Calculating..." }, { "Mulai...", "Starting..." }, { "Lanjut aktivitas...", "Resuming activity..." },
+    { "data pemain belum ketemu", "player data not found" }, { "belum ketemu", "not found" },
+    { "tidak ketemu", "not found" }, { "ketemu", "found" }, { "tekan", "press" },
+    { "tidak ada block padat di inventori", "no solid blocks in inventory" },
+    { "tidak ada seed di inventori", "no seeds in inventory" }, { "tidak ada pohon", "no trees" },
+    { "tidak ada tempat tanam", "no planting spot" },
+    { "Y baris atas", "top row Y" }, { "baris atas", "top row" }, { "Y awal", "start Y" }, { "X awal", "start X" },
+    { "jumlah baris", "row count" }, { "masuk lagi dalam", "rejoining in" }, { "masuk ke", "entering" },
+    { "dalam", "in" }, { "Executor tidak punya", "Executor has no" },
+    { "tidak bisa dijangkau / dipecah", "can't be reached / broken" }, { "Sisa", "Remaining" },
+    { "dilewati, coba ulang", "skipped, retrying" }, { "Gagal membaca pengaturan", "Failed to read settings" },
+    { "balasan kosong", "empty reply" }, { "fungsi drop game tidak ketemu", "game drop function not found" },
+    { "fungsi masuk world tidak ketemu", "game enter-world function not found" },
+    { "fungsi splice game tidak ketemu", "game splice function not found" },
+    { "gagal masuk", "failed to enter" }, { "nama world tidak diketahui", "unknown world name" },
+    { "tidak bisa ke server", "can't reach the server" }, { "tunggu", "wait" },
+    { "world penuh / dikunci / gagal", "world full / locked / failed" }, { "aman", "safe" }, { "Fase", "Phase" },
+    { "Titik drop belum diatur (tab Titik Drop), drop dilewati", "Drop point not set (Drop Point tab), drop skipped" },
+    { "Ambil hasil panen...", "Picking up harvest..." }, { "Lanjut Auto Farm", "Resuming Auto Farm" },
+    { "Auto Farm dihentikan", "Auto Farm stopped" }, { "Gagal pulang ke world farmer", "Failed to return to farmer world" },
+    { "Gagal pulang ke world farm", "Failed to return to farm world" },
+    { "Sesi break tanpa aksi: cek posisi & tile break (dicoba lagi 1 menit)",
+        "Break session had no action: check break position & tiles (retry in 1 minute)" },
+    { "pohon siap belum terjangkau, dicoba lagi", "ready trees not reachable yet, retrying" },
+    { "Seed hampir penuh", "Seeds almost full" },
+    { "atur titik drop & nyalakan Auto drop seed", "set a drop point & turn on Auto drop seed" },
+    { "Pasang & pecah", "Place & break" }, { "untuk dapat seed", "to get seeds" },
+    { "Seed habis & tidak ada tempat pasang-pecah di samping karakter",
+        "Out of seeds & no spot beside the character to place and break" },
+    { "Tidak ada tempat tanam, menunggu", "No planting spot, waiting" },
+    { "drop di titik ini tidak di-collect lagi", "drops at this point are not collected again" },
+    { "titik kedatangan", "arrival point" }, { "hasil panen", "harvest" }, { "sisakan seed", "keep seeds" },
+    { "Dipakai", "Used by" }, { "Di-drop", "Dropped" }, { "Catatan", "Note" }, { "Titik", "Point" },
+    { "Produksi", "Production" }, { "Drop seed", "Seed drop" },
+    { "Tidak ada baris yang muat (Y atas terlalu bawah). Berdiri di pojok kiri-ATAS Dirt Farm lalu tekan 'Pakai posisi karakter'",
+        "No rows fit (top Y too low). Stand at the TOP-LEFT corner of the Dirt Farm, then press 'Use character position'" },
+    { "tidak ada baris yang muat (Y atas terlalu bawah)", "no rows fit (top Y too low)" },
+    { "berdiri di pojok kiri-atas lalu tekan 'Pakai posisi karakter'", "stand at the top-left corner, then press 'Use character position'" },
+    { "Tidak bisa ke awal Dirt Farm", "Can't reach the Dirt Farm start" }, { "Pecah anak tangga", "Breaking stair step" },
+    { "Pasang anak tangga", "Placing stair step" }, { "Turun ke anak tangga", "Stepping down to stair step" },
+    { "Bersihkan tile Dirt Farm", "Clearing Dirt Farm tile" }, { "Ambil drop", "Picking up drop" },
+    { "1 kosong per baris, tangga kiri & kanan", "1 gap per row, stairs on left & right" },
+    { "titik drop belum diatur", "drop point not set" }, { "otomatis saat", "automatic at" },
+    { "Dipakai: Pabrik (seed) & Auto Farm (otomatis saat item ~190)",
+        "Used by: Factory (seeds) & Auto Farm (automatic when an item reaches ~190)" },
+    { "saat", "at" },
+    { "Mati", "Off" }, { "mati", "off" }, { "pohon siap", "trees ready" }, { "pohon", "trees" },
+    { "di-recycle", "recycled" }, { "di-splice", "spliced" }, { "di-place", "placed" }, { "di-queue", "queued" }, { "habis", "used up" }, { "dan", "and" }, { "atau", "or" }, { "dari", "from" }, { "untuk", "for" },
+    { "sudah", "already" }, { "belum", "not yet" }, { "lagi", "again" }, { "di", "at" }, { "ke", "to" },
+}
+
+-- Pola tambahan (format waktu "1j 2m 3d" -> "1h 2m 3s", "/jam" -> "/hour")
+I18N.RAW = {
+    { "(%d+)j (%d+)m (%d+)d", "%1h %2m %3s" },
+    { "(%d+)m (%d+)d", "%1m %2s" },
+    { "(%d+)j (%d+)m", "%1h %2m" },
+    { "/jam", "/hour" },
+    { "(%d+) dtk", "%1 s" },
+}
+
+function I18N.prep()
+    local list = {}
+    for _, p in ipairs(I18N.PH) do
+        if p[1] ~= p[2] then
+            local pat = p[1]:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+            if p[1]:match("^%w") then pat = "%f[%w]" .. pat end
+            if p[1]:match("%w$") then pat = pat .. "%f[%W]" end
+            list[#list + 1] = { pat, (p[2]:gsub("%%", "%%%%")), #p[1] }
+        end
+    end
+    table.sort(list, function(a, b) return a[3] > b[3] end)
+    I18N.list = list
+end
+
+-- Terjemahkan teks (kalau bahasa = English)
+function I18N.T(s)
+    if I18N.Lang ~= "en" or type(s) ~= "string" or s == "" then return s end
+    local e = I18N.EN[s]
+    if e then return e end
+    if not I18N.list then I18N.prep() end
+    for _, r in ipairs(I18N.list) do s = s:gsub(r[1], r[2]) end
+    for _, r in ipairs(I18N.RAW) do s = s:gsub(r[1], r[2]) end
+    return s
+end
+
+-- Teks pilihan dropdown: hanya terjemahan utuh (nama item game tidak diubah)
+function I18N.V(s)
+    if I18N.Lang ~= "en" or type(s) ~= "string" then return s end
+    return I18N.EN[s] or s
+end
+
+-- Bungkus objek WindUI: judul, deskripsi, pilihan dropdown & isi status ikut diterjemahkan
+I18N.Backs = setmetatable({}, { __mode = "k" })
+
+local function mapList(list, back)
+    local out = {}
+    for i, val in ipairs(list) do
+        local tr = I18N.V(val)
+        out[i] = tr
+        if type(tr) == "string" then back[tr] = val end
+    end
+    return out
+end
+
+function I18N.wrap(obj)
+    if I18N.Lang ~= "en" or type(obj) ~= "table" then return obj end
+    return setmetatable({}, {
+        __index = function(_, k)
+            local v = obj[k]
+            if type(v) ~= "function" then return v end
+            return function(_, cfg, ...)
+                local back
+                if k == "Dropdown" and type(cfg) == "table" then
+                    back = {}
+                    if type(cfg.Values) == "table" then cfg.Values = mapList(cfg.Values, back) end
+                    if type(cfg.Value) == "string" then
+                        cfg.Value = I18N.V(cfg.Value)
+                    elseif type(cfg.Value) == "table" then
+                        cfg.Value = mapList(cfg.Value, back)
+                    end
+                    local cb = cfg.Callback
+                    if cb then
+                        -- tampil dalam English, callback tetap terima teks asli
+                        cfg.Callback = function(opt, ...)
+                            if type(opt) == "string" then
+                                opt = back[opt] or opt
+                            elseif type(opt) == "table" then
+                                local o2 = {}
+                                for i, x in ipairs(opt) do o2[i] = back[x] or x end
+                                opt = o2
+                            end
+                            return cb(opt, ...)
+                        end
+                    end
+                elseif (k == "Refresh" or k == "Select") and I18N.Backs[obj] then
+                    local b = I18N.Backs[obj]
+                    if type(cfg) == "table" then
+                        cfg = mapList(cfg, b)
+                    elseif type(cfg) == "string" then
+                        cfg = I18N.V(cfg)
+                    end
+                end
+                if type(cfg) == "table" and k ~= "Refresh" and k ~= "Select" and cfg[1] == nil then
+                    for _, f in ipairs({ "Title", "Desc", "Placeholder", "Content" }) do
+                        if type(cfg[f]) == "string" then cfg[f] = I18N.T(cfg[f]) end
+                    end
+                elseif type(cfg) == "string" and (k == "SetDesc" or k == "SetTitle") then
+                    cfg = I18N.T(cfg)
+                end
+                local r = v(obj, cfg, ...)
+                if back and type(r) == "table" then I18N.Backs[r] = back end
+                if type(r) == "table" and r ~= obj then return I18N.wrap(r) end
+                return r
+            end
+        end,
+    })
+end
+end)() end
 
 local function notify(title, content, dur)
     task.defer(function()
@@ -1157,7 +1917,7 @@ function Refs.findInventory(roots, limit)
                 push(upvalue, depth + 1, entry.label .. ".upvalue")
             end
         end
-        if cursor % 100 == 0 then task.wait() end
+        if cursor % 25 == 0 then Session.Breathe() end
     end
     local canRead = (debug and (type(debug.getupvalues) == "function" or type(debug.getupvalue) == "function"))
         or type(getupvalues) == "function" or type(getupvalue) == "function"
@@ -2653,7 +3413,7 @@ function AutoInput.findInput()
                     end
                 end
                 n = n + 1
-                if n % 300 == 0 then task.wait() end
+                if n % 25 == 0 then Session.Breathe() end
             end
         end
     end
@@ -2696,7 +3456,7 @@ function AutoInput.findInput()
                 for _, child in pairs(values) do push(child, entry.source .. ".upvalue", score, entry.depth + 1) end
             end
         end
-        if cursor % 120 == 0 then task.wait() end
+        if cursor % 25 == 0 then Session.Breathe() end
     end
     AutoInput.ScanInfo = "objek " .. tostring(cursor - 1) .. " | skor " .. tostring(bestScore)
     return best, bestFn, bestKey, bestSource
@@ -9158,7 +9918,6 @@ local function makeLabel(holder, size, isTag)
     lb.Font = NAME_FONT
     lb.TextSize = size
     lb.TextColor3 = Color3.new(1, 1, 1)
-    if string.lower(Misc.NameText) == "azzl charkk" then Misc.NameText = "Xoercy.net" end
     lb.Text = Misc.NameText
     lb.ZIndex = isTag and 1017 or 10
     if isTag then
@@ -9315,12 +10074,17 @@ local gridSize = side * CELL + (side - 1) * GAP
 local Panel = Instance.new("Frame")
 Panel.Size = UDim2.fromOffset(gridSize + 20, gridSize + 96)
 Panel.Position = UDim2.fromOffset(20, 80)
-Panel.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+Panel.BackgroundColor3 = Color3.fromRGB(16, 21, 34)
 Panel.BorderSizePixel = 0
 Panel.Parent = GridGui
-Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 14)
+do -- layar HP pendek: panel diperkecil supaya tidak keluar layar
+    local scale = Instance.new("UIScale", Panel)
+    local camera = workspace.CurrentCamera
+    if camera then scale.Scale = math.clamp((camera.ViewportSize.Y - 90) / (gridSize + 96), 0.7, 1) end
+end
 local pStroke = Instance.new("UIStroke", Panel)
-pStroke.Color = Color3.fromRGB(70, 70, 90)
+pStroke.Color = Color3.fromRGB(52, 78, 120)
 
 local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -40, 0, 28)
@@ -9336,7 +10100,7 @@ Title.Parent = Panel
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Size = UDim2.fromOffset(24, 24)
 CloseBtn.Position = UDim2.new(1, -30, 0, 6)
-CloseBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 75)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(36, 45, 68)
 CloseBtn.Text = "X"
 CloseBtn.Font = Enum.Font.GothamBold
 CloseBtn.TextSize = 12
@@ -9353,9 +10117,9 @@ GridHolder.Position = UDim2.fromOffset(10, 36)
 GridHolder.BackgroundTransparency = 1
 GridHolder.Parent = Panel
 
-local COLOR_OFF = Color3.fromRGB(48, 48, 60)
-local COLOR_ON = Color3.fromRGB(46, 160, 90)
-local COLOR_ME = Color3.fromRGB(60, 110, 220)
+local COLOR_OFF = Color3.fromRGB(30, 39, 60)
+local COLOR_ON = Color3.fromRGB(22, 163, 116)
+local COLOR_ME = Color3.fromRGB(37, 139, 214)
 local CellButtons = {}
 
 -- Grid dipakai untuk 2 hal: tile Auto Farm, atau tile break Pabrik
@@ -9460,19 +10224,19 @@ do (function()
         local lah = UI.GridMode == "lahan"
         ModeBtn.Text = lah and I18N.T("Dirt Farm") or (pab and I18N.T("Pabrik") or "Farm")
         ModeBtn.BackgroundColor3 = lah and Color3.fromRGB(60, 140, 200)
-            or (pab and Color3.fromRGB(200, 120, 40) or Color3.fromRGB(60, 60, 75))
+            or (pab and Color3.fromRGB(200, 120, 40) or Color3.fromRGB(36, 45, 68))
         Title.Text = I18N.T(lah and "Tile Break Dirt Farm" or (pab and "Tile Break Pabrik" or "Grid Tile"))
         for key in pairs(CellButtons) do paintCell(key) end
         if lah then
             GridStart.Text = I18N.T(Build.Running and "STOP DIRT FARM" or "START DIRT FARM")
-            GridStart.BackgroundColor3 = Build.Running and Color3.fromRGB(200, 60, 60) or COLOR_ON
+            GridStart.BackgroundColor3 = Build.Running and Color3.fromRGB(220, 76, 88) or COLOR_ON
         elseif pab then
             GridStart.Text = I18N.T(Pabrik.Running and "STOP PABRIK" or "START PABRIK")
-            GridStart.BackgroundColor3 = Pabrik.Running and Color3.fromRGB(200, 60, 60) or COLOR_ON
+            GridStart.BackgroundColor3 = Pabrik.Running and Color3.fromRGB(220, 76, 88) or COLOR_ON
         else
             local run = State.Running and not State.Override
             GridStart.Text = run and "STOP" or "START"
-            GridStart.BackgroundColor3 = run and Color3.fromRGB(200, 60, 60) or COLOR_ON
+            GridStart.BackgroundColor3 = run and Color3.fromRGB(220, 76, 88) or COLOR_ON
         end
     end
 
@@ -9531,7 +10295,7 @@ local function flyButton(text, yOffset, onHold)
     b.Size = UDim2.fromOffset(64, 64)
     b.AnchorPoint = Vector2.new(1, 0.5)
     b.Position = UDim2.new(1, -24, 0.5, yOffset)
-    b.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+    b.BackgroundColor3 = Color3.fromRGB(16, 21, 34)
     b.BackgroundTransparency = 0.2
     b.Text = text
     b.Font = Enum.Font.GothamBold
@@ -9541,7 +10305,7 @@ local function flyButton(text, yOffset, onHold)
     b.Parent = FlyPad
     Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
     local st = Instance.new("UIStroke", b)
-    st.Color = Color3.fromRGB(90, 90, 120)
+    st.Color = Color3.fromRGB(56, 189, 248)
     st.Thickness = 2
     -- dilepas saat jari diangkat (walau sudah geser keluar), supaya tidak nyangkut
     local heldInput = nil
@@ -9571,19 +10335,37 @@ flyButton("▼", 40, function(v) Misc.DownHeld = v end)
 ---------------------------------------------------------------------
 -- Bahasa tersimpan dipakai langsung. Pilihan bahasa tidak menahan pembuatan menu.
 Session.Report("Membuat menu Xoercy.net")
+pcall(function()
+    local c = Color3.fromHex
+    WindUI:AddTheme({
+        Name = "Xoercy",
+        Accent = c("#1A2338"), Dialog = c("#151C2D"), Outline = c("#7DD3FC"),
+        Text = c("#E8EEF9"), Placeholder = c("#8492AD"), Background = c("#0F1422"),
+        Button = c("#2A3858"), Icon = c("#7DD3FC"),
+    })
+end)
+Session.WindowSize = (function()
+    local camera = workspace.CurrentCamera
+    local view = camera and camera.ViewportSize or Vector2.new(1280, 720)
+    return Vector2.new(math.clamp(view.X - 60, 480, 700), math.clamp(view.Y - 60, 300, 440))
+end)()
 local Window = I18N.wrap(WindUI:CreateWindow({
     Title = "Xoercy.net",
     Icon = "sprout",
-    Author = "v6.0.0 | Main",
+    Author = "v5.9.27 | Main",
     Folder = "KzoyzOpus",
-    Size = UDim2.fromOffset(640, 380),
+    Size = UDim2.fromOffset(Session.WindowSize.X, Session.WindowSize.Y),
+    MinSize = Vector2.new(480, 300),
     Theme = "Dark",
+    Resizable = true,
+    HideSearchBar = false,  -- kolom cari fitur
     Transparent = true,
-    SideBarWidth = 150,
+    SideBarWidth = Session.WindowSize.X < 580 and 150 or 175,
     ToggleKey = Enum.KeyCode.Insert,  -- PC: tekan Insert untuk buka/tutup menu
 }))
 assert(Window, "WindUI tidak mengembalikan jendela menu")
 UI.Window = Window
+pcall(function() WindUI:SetTheme("Xoercy") end)
 Session.MenuCreated = true
 Session.StartupWindow = Window
 pcall(function() if type(Window.Open) == "function" then Window:Open() end end)
@@ -9615,13 +10397,13 @@ end
 -- Sidebar dikelompokkan: grup utama bisa dibuka / ditutup (isinya tab-tab)
 local Groups = {}
 for _, g in ipairs({
-    { key = "home", title = I18N.T("Utama") },
-    { key = "farm", title = I18N.T("Farming") },
-    { key = "world", title = I18N.T("World") },
-    { key = "item", title = I18N.T("Item") },
-    { key = "fitur", title = I18N.T("Otomasi") },
-    { key = "aman", title = I18N.T("Keamanan") },
-    { key = "setel", title = I18N.T("Setelan") },
+    { key = "home", title = "Beranda", icon = "house", opened = true },
+    { key = "farm", title = "Farming", icon = "sprout", opened = true },
+    { key = "world", title = "World & Pabrik", icon = "factory" },
+    { key = "item", title = "Item & Dagang", icon = "package" },
+    { key = "alat", title = "Alat", icon = "wrench" },
+    { key = "aman", title = "Keamanan & Notifikasi", icon = "shield" },
+    { key = "setel", title = "Setelan", icon = "settings" },
 }) do
     local ok, sec = pcall(function()
         return Window:Section({ Title = g.title, Icon = g.icon, Opened = g.opened == true })
@@ -9629,7 +10411,16 @@ for _, g in ipairs({
     if ok and type(sec) == "table" and type(sec.Tab) == "function" then Groups[g.key] = sec end
 end
 
+-- Fitur yang saling berhubungan ditaruh dalam satu grup.
+Session.TabGroup = {
+    ["Clear World"] = "world", ["Dirt Farm"] = "world", ["Pabrik"] = "world",
+    ["Tas"] = "item", ["Vending"] = "item", ["Titik Drop"] = "item",
+    ["Auto Chat"] = "alat", ["Bonus"] = "alat", ["Growscan"] = "alat",
+    ["Statistik"] = "alat", ["Teleport ID Door"] = "alat",
+    ["Discord"] = "aman",
+}
 local function makeTab(title, icon, group)
+    group = Session.TabGroup[title] or group
     local parent = (group and Groups[group]) or Window
     local ok, tab = pcall(function() return parent:Tab({ Title = title, Icon = icon }) end)
     if not ok or not tab then tab = Window:Tab({ Title = title }) end
@@ -9677,25 +10468,6 @@ local function addNumber(tab, o)
         })
     end)
 end
-
--- ===== TAB: BERANDA =====
-;(function()
-    local Home = makeTab("Beranda", "home", "home")
-    local info, pause
-    safe(function() info = Home:Paragraph({ Title = "Aktivitas", Desc = "-" }) end)
-    safe(function()
-        Home:Button({ Title = "STOP SEMUA", Desc = "Matikan semua aktivitas otomatis", Callback = function()
-            local names = {}
-            for _, t in ipairs({ "Auto Farm", "Auto Clear World", "Jalankan Farmer", "Auto Splice", "Bangun Dirt Farm",
-                "Jalankan Pabrik", "Jalankan Vending", "Auto Chat" }) do names[I18N.T(t)] = true end
-            for _, t in ipairs(Window.Toggles or {}) do
-                if names[t.Title] then t:Set(false) end
-            end
-            notify("Stop", "Semua aktivitas dimatikan", 3)
-        end })
-    end)
-    UI.HomeInfo = info
-end)()
 
 -- ===== TAB: FARM =====
 local FarmTab = makeTab("Farm", "pickaxe", "farm")
@@ -9767,7 +10539,7 @@ safe(function()
 end)
 
 -- ===== TAB: CLEAR WORLD =====
-local ClearTab = makeTab("Clear World", "eraser", "world")
+local ClearTab = makeTab("Clear World", "eraser", "farm")
 
 safe(function()
     UI.ClearStatus = ClearTab:Paragraph({ Title = "Status Clear", Desc = "-" })
@@ -11033,13 +11805,14 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
         local w = Refs.World
         if not w or type(w.fg) ~= "table" or type(w.w) ~= "number" then return nil end
         local grid, bg = w.fg, w.bg
-        local deadline = os.clock() + 0.002
+        local deadline = os.clock() + 0.006
         local fgC, bgC, nf, nb = {}, {}, 0, 0
         local trees = {} -- [seed] = { r = siap, g = tumbuh, nxt = detik ke panen berikutnya }
         local st = workspace:GetServerTimeNow()
         local readyAt = Auto.treeReadyAt
         for y = 0, w.h - 1 do
             if not alive() or Refs.World ~= w or w.fg ~= grid or w.bg ~= bg then return nil end
+            Scan.Progress = y / w.h
             local rf = grid[y]
             local rb = bg and bg[y]
             for x = 0, w.w - 1 do
@@ -11073,7 +11846,7 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
             end
             if os.clock() >= deadline then
                 task.wait()
-                deadline = os.clock() + 0.002
+                deadline = os.clock() + 0.006
             end
         end
         if not alive() or Refs.World ~= w or w.fg ~= grid or w.bg ~= bg then return nil end
@@ -11192,7 +11965,7 @@ Config.add("Growscan", Scan, { "Auto", "Layer" })
 
 -- ===== TAB: GROWSCAN =====
 do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
-    local ScanTab = makeTab("Growscan", "scan-search", "world")
+    local ScanTab = makeTab("Growscan", "scan-search", "fitur")
 
     safe(function()
         UI.ScanInfo = ScanTab:Paragraph({ Title = "Info World", Desc = "Tekan Scan sekarang" })
@@ -11534,7 +12307,7 @@ Config.add("Tas", Bag, { "TrashOn", "TrashList", "TrashAt", "Keep", "LockOn" })
 
 -- ===== TAB: TAS =====
 do (function()
-    local BagTab = makeTab("Tas", "backpack", "item")
+    local BagTab = makeTab("Tas", "backpack", "fitur")
 
     safe(function()
         UI.BagStatus = BagTab:Paragraph({ Title = "Status", Desc = "-" })
@@ -12061,7 +12834,7 @@ end)() end
 
 -- ===== TAB: VENDING =====
 do (function()
-    local VTab = makeTab("Vending", "store", "item")
+    local VTab = makeTab("Vending", "store", "farm")
 
     safe(function()
         UI.VendStatus = VTab:Paragraph({ Title = "Status Vending", Desc = "-" })
@@ -12844,7 +13617,7 @@ do (function()
     end
 
     safe(function()
-        local tab = makeTab("Teleport ID Door", "door-open", "world")
+        local tab = makeTab("Teleport ID Door", "door-open", "fitur")
         UI.DoorStatus = tab:Paragraph({ Title = "Status ID Door", Desc = Door.Status })
         local target = box(tab, "Tujuan", true)
         safe(function()
@@ -12884,7 +13657,7 @@ end)() end
 
 -- ===== TAB: TITIK DROP (dipakai Pabrik dan Auto Farm) =====
 do (function()
-    local DTab = makeTab("Titik Drop", "map-pin", "item")
+    local DTab = makeTab("Titik Drop", "map-pin", "farm")
 
     safe(function()
         UI.DropPointStatus = DTab:Paragraph({ Title = "Titik Drop", Desc = "-" })
@@ -13043,12 +13816,11 @@ Box.ConnCalib = box(ConnTab, "Koreksi posisi", false)
 Box.ConnLang = box(ConnTab, "Bahasa / Language", false)
 
 local function reconnect(show)
-    local function step(text)
-        Session.Busy, Session.BusyAt = text, os.clock()
-        WindUI:Status(I18N.T(text), true)
-        task.wait()
+    local function step(n, text)
+        Session.Task = { text = text, progress = n / 4, at = os.clock() }
+        task.wait() -- beri 1 frame supaya status tampil sebelum proses berat
     end
-    step("1/4 Membaca isi tas...")
+    step(1, "Membaca isi tas")
     -- hentikan Clear / Farmer dulu
     if Clear.Running then stopClear("Dihentikan: hubungkan ulang ke game") end
     if Farmer.Running then stopFarmer("Dihentikan: hubungkan ulang ke game") end
@@ -13058,24 +13830,25 @@ local function reconnect(show)
         UI.checkInventory(true, true)
         task.wait() -- biar dropdown tampil dulu sebelum scan lengkap (scan menahan layar sebentar)
     end
-    step("2/4 Scanning world & data game...")
+    -- 2) scan lengkap
+    step(2, "Memindai data game")
     findRefs()
     AutoInput.bindMenu()
     watchInventory()
     UI.checkInventory(true, true) -- langsung di thread ini (thread INIT / antrian UI), bukan thread tombol
-    step("3/4 Mencari drop & pohon...")
+    step(3, "Mencari drop dan pohon")
     findDropRefs(true)
     Drops.LastError = nil
     Auto.findTreeRefs()
     table.clear(DropFailUntil)
-    step("4/4 Menyiapkan animasi...")
+    step(4, "Menyiapkan animasi")
     Anim.fn, Anim.idx = nil, nil
     pcall(Anim.findFast)
     if State.LiteMode then setLite(true) end
     if Misc.InfJump then hookJammer() end
     pcall(function() UI.RefInfo:SetDesc(refsText()) end)
     updateStatus()
-    Session.Busy = nil
+    Session.Task = nil
     if show then notify(show, refsText(), 5) end
 end
 
@@ -13329,6 +14102,269 @@ end)() end
 
 
 ---------------------------------------------------------------------
+-- BERANDA + STATUS MELAYANG + NOTIFIKASI AKTIVITAS
+---------------------------------------------------------------------
+-- Hanya membaca status fitur; tidak mengubah cara kerja fitur.
+do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
+    local TweenService = game:GetService("TweenService")
+    local Hud = { On = true, Notify = true }
+    Config.add("Hud", Hud, { "On", "Notify" })
+
+    for id, en in pairs({
+        ["Beranda"] = "Home", ["Ringkasan"] = "Overview", ["World & Pabrik"] = "World & Factory",
+        ["Item & Dagang"] = "Items & Trade", ["Alat"] = "Tools",
+        ["Keamanan & Notifikasi"] = "Safety & Alerts", ["Aktivitas sekarang"] = "Current activity",
+        ["Hentikan semua aktivitas"] = "Stop all activities",
+        ["Matikan semua fitur otomatis yang sedang jalan"] = "Turn off every running automation",
+        ["Hubungkan ulang ke game"] = "Reconnect to game", ["Status melayang"] = "Floating status",
+        ["Tampilkan kotak status di atas layar"] = "Show the status box at the top of the screen",
+        ["Notifikasi aktivitas"] = "Activity notifications",
+        ["Beri tahu saat fitur mulai atau berhenti"] = "Tell me when a feature starts or stops",
+    }) do I18N.EN[id] = en end
+
+    local COLOR = {
+        idle = Color3.fromRGB(132, 146, 173), run = Color3.fromRGB(52, 211, 153),
+        busy = Color3.fromRGB(56, 189, 248), warn = Color3.fromRGB(251, 191, 36),
+    }
+
+    local gui = newScreenGui("XoercyStatus")
+    gui.DisplayOrder = 1000
+
+    local card = Instance.new("TextButton")
+    card.Text, card.AutoButtonColor = "", false
+    card.AnchorPoint = Vector2.new(0.5, 0)
+    card.Position = UDim2.new(0.5, 0, 0, 46)
+    card.Size = UDim2.fromOffset(290, 48)
+    card.BackgroundColor3 = Color3.fromRGB(16, 21, 34)
+    card.BackgroundTransparency = 0.08
+    card.BorderSizePixel = 0
+    card.ClipsDescendants = true
+    card.Parent = gui
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 14)
+    local stroke = Instance.new("UIStroke", card)
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Color, stroke.Transparency = COLOR.idle, 0.6
+
+    local dot = Instance.new("Frame")
+    dot.Position, dot.Size = UDim2.fromOffset(13, 13), UDim2.fromOffset(9, 9)
+    dot.BackgroundColor3, dot.BorderSizePixel = COLOR.idle, 0
+    dot.Parent = card
+    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+
+    local function text(y, font, size, color)
+        local label = Instance.new("TextLabel")
+        label.BackgroundTransparency = 1
+        label.Position, label.Size = UDim2.fromOffset(30, y), UDim2.new(1, -42, 0, 17)
+        label.Font, label.TextSize, label.TextColor3 = font, size, color
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.TextTruncate = Enum.TextTruncate.AtEnd
+        label.Parent = card
+        return label
+    end
+    local title = text(9, Enum.Font.GothamBold, 13, Color3.fromRGB(232, 238, 249))
+    local detail = text(26, Enum.Font.Gotham, 11, Color3.fromRGB(160, 174, 200))
+
+    local bar = Instance.new("Frame")
+    bar.Position, bar.Size = UDim2.new(0, 0, 1, -3), UDim2.new(0, 0, 0, 3)
+    bar.BackgroundColor3, bar.BorderSizePixel = COLOR.busy, 0
+    bar.Parent = card
+
+    local function tween(object, props)
+        TweenService:Create(object, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+    end
+
+    -- Ketuk: ringkas / lengkap. Geser: pindahkan.
+    local compact, dragInput, dragStart, startPos, moved = false, nil, nil, nil, false
+    card.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput, dragStart, startPos, moved = input, input.Position, card.Position, false
+        end
+    end)
+    table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
+        if dragInput and (input == dragInput or (input.UserInputType == Enum.UserInputType.MouseMovement
+            and dragInput.UserInputType == Enum.UserInputType.MouseButton1)) then
+            local d = input.Position - dragStart
+            if math.abs(d.X) + math.abs(d.Y) > 6 then moved = true end
+            if moved then
+                card.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+                    startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end
+    end))
+    table.insert(Connections, UserInputService.InputEnded:Connect(function(input)
+        if dragInput and (input == dragInput or (input.UserInputType == Enum.UserInputType.MouseButton1
+            and dragInput.UserInputType == Enum.UserInputType.MouseButton1)) then
+            dragInput = nil
+            if not moved then
+                compact = not compact
+                detail.Visible = not compact
+                tween(card, { Size = UDim2.fromOffset(compact and 210 or 290, compact and 35 or 48) })
+            end
+        end
+    end))
+
+    -- Daftar fitur: { nama, sedang jalan?, keterangan }
+    local features = {
+        { "Auto Farm", function() return State.Running and not State.Override end,
+            function() return tostring(State.LastAction) .. " | pecah " .. State.Broken end },
+        { "Clear World", function() return Clear.Running end, function() return Clear.Status end },
+        { "Farmer", function() return Farmer.Running end, function() return Farmer.Status end },
+        { "Splice", function() return Splice.Running end, function() return Splice.Status end },
+        { "Dirt Farm", function() return Build.Running end, function() return Build.Status end },
+        { "Pabrik", function() return Pabrik.Running end, function() return Pabrik.Status end },
+        { "Vending", function() return Vend.Running end, function() return Vend.Status end },
+        { "Auto Chat", function() return Spam.On end, function() return #Spam.Texts .. " pesan" end },
+    }
+    local memory = {} -- [nama] = { since, detail, changed, off }
+
+    -- Proses sementara (scan / pindah world) didahulukan di kotak status.
+    local function busyNow()
+        local job = Session.Task
+        if job and os.clock() - job.at < 45 then return "Menghubungkan ke game", job.text, job.progress end
+        if Scan.Busy then
+            local p = Scan.Progress or 0
+            return "Scanning world " .. math.floor(p * 100) .. "%", "Menghitung block, drop, dan pohon", p
+        end
+        if Session.DoorTravel and Session.DoorTravel.Busy then return "Teleport ID Door", "Sedang berpindah" end
+        if Rejoin.Busy then return "Masuk world lagi", Rejoin.Status end
+        if Pabrik.Traveling then return "Pindah world", "Menunggu world termuat" end
+        if Guard.On and (Guard.Mode == "away" or Guard.Mode == "out" or Guard.Mode == "back"
+            or Guard.Mode == "pause") then
+            return "Penjaga aktif", Guard.Status
+        end
+    end
+
+    local function clockText(sec)
+        sec = math.floor(sec)
+        return ("%02d:%02d"):format(sec // 60, sec % 60)
+    end
+
+    local tick, shownState, shownHome = 0, nil, nil
+    local function refresh()
+        local now = os.clock()
+        tick += 1
+        local active, lines = {}, {}
+        for _, f in ipairs(features) do
+            local name, m = f[1], memory[f[1]]
+            if f[2]() then
+                local info = tostring(f[3]() or "-"):gsub("[\r\n]+", " ")
+                if not m then
+                    m = { since = now, detail = info, changed = now }
+                    memory[name] = m
+                    if Hud.Notify then notify(name, "Mulai berjalan", 2) end
+                end
+                m.off = nil
+                if m.detail ~= info then m.detail, m.changed = info, now end
+                active[#active + 1] = { name = name, m = m }
+                lines[#lines + 1] = name .. " (" .. clockText(now - m.since) .. ") : " .. info
+            elseif m then
+                -- tunggu 1 detik dulu supaya jeda singkat tidak dianggap berhenti
+                m.off = m.off or now
+                if now - m.off >= 1 then
+                    memory[name] = nil
+                    if Hud.Notify then notify(name, "Berhenti", 3) end
+                end
+            end
+        end
+
+        local head, sub, progress = busyNow()
+        local state = "busy"
+        if not head then
+            local first = active[1]
+            if first then
+                head = first.name .. "  " .. clockText(now - first.m.since)
+                if #active > 1 then head ..= "  (+" .. (#active - 1) .. " lagi)" end
+                sub, state = first.m.detail, "run"
+                local quiet = now - first.m.changed
+                if first.name ~= "Auto Chat" and quiet >= 45 then
+                    state = "warn"
+                    sub = "Belum ada perubahan " .. math.floor(quiet) .. " dtk: " .. sub
+                end
+            else
+                head, sub, state = "Siap", "Tidak ada aktivitas", "idle"
+            end
+        end
+
+        gui.Enabled = Hud.On
+        title.Text = I18N.T(head)
+        detail.Text = I18N.T(tostring(sub or "-"))
+        if state ~= shownState then
+            shownState = state
+            tween(dot, { BackgroundColor3 = COLOR[state] })
+            tween(stroke, { Color = COLOR[state] })
+        end
+        dot.BackgroundTransparency = (state == "busy" and tick % 2 == 0) and 0.6 or 0
+        bar.Visible = state == "busy"
+        if state == "busy" then
+            tween(bar, { Size = UDim2.new(progress or ((tick % 4) + 1) / 4, 0, 0, 3) })
+        end
+
+        if UI.HomeStatus and UI.visible("Ringkasan") then
+            local body = head .. "\n" .. (#lines > 0 and table.concat(lines, "\n") or tostring(sub or "-"))
+            if body ~= shownHome then
+                shownHome = body
+                pcall(function() UI.HomeStatus:SetDesc(body) end)
+            end
+        end
+    end
+
+    -- ===== TAB: RINGKASAN =====
+    local home = makeTab("Ringkasan", "layout-dashboard", "home")
+    safe(function()
+        UI.HomeStatus = home:Paragraph({ Title = "Aktivitas sekarang", Desc = "-" })
+    end)
+    safe(function()
+        home:Button({
+            Title = "Hentikan semua aktivitas",
+            Desc = "Matikan semua fitur otomatis yang sedang jalan",
+            Callback = function()
+                local clearing, farming = Clear.Running, Farmer.Running
+                Guard.stopAll()
+                Guard.set(Guard.On) -- batalkan juga antrian lanjut otomatis
+                if clearing then Clear.Status = "Dihentikan dari Beranda" end
+                if farming then Farmer.Status = "Dihentikan dari Beranda" end
+            end,
+        })
+    end)
+    safe(function()
+        home:Button({
+            Title = "Hubungkan ulang ke game",
+            Desc = "Pakai setelah pindah world",
+            Callback = function() UI.later("reconnect", function() reconnect("Koneksi") end) end,
+        })
+    end)
+    safe(function()
+        home:Button({ Title = "Buka Grid Tile", Callback = function() UI.GridGui.Enabled = true end })
+    end)
+    safe(function()
+        home:Toggle({
+            Title = "Status melayang",
+            Desc = "Tampilkan kotak status di atas layar",
+            Value = Hud.On,
+            Callback = function(on) Hud.On = on; gui.Enabled = on end,
+        })
+    end)
+    safe(function()
+        home:Toggle({
+            Title = "Notifikasi aktivitas",
+            Desc = "Beri tahu saat fitur mulai atau berhenti",
+            Value = Hud.Notify,
+            Callback = function(on) Hud.Notify = on end,
+        })
+    end)
+    pcall(function() home:Select() end)
+
+    task.spawn(function()
+        while alive() do
+            local ok, err = pcall(refresh)
+            if not ok then warn("[Xoercy.net] status: " .. tostring(err)) end
+            task.wait(0.5)
+        end
+    end)
+end)() end
+
+---------------------------------------------------------------------
 -- INIT
 ---------------------------------------------------------------------
 -- Thread pekerjaan UI: dibuat di sini (sama seperti thread status yang terbukti bisa mengubah UI).
@@ -13347,7 +14383,7 @@ do
 end
 
 task.spawn(function()
-    reconnect("Xoercy.net v6.0.0")
+    reconnect("Xoercy.net v5.9.27")
     -- Penjaga dari config dinyalakan setelah data pemain ketemu
     -- (supaya pemain yang sudah ada dicatat dulu)
     if Config.saved("Penjaga", "On") == true and alive() then
@@ -13447,39 +14483,6 @@ end)
 
 Session.Ready = true
 Session.CloseBoot()
-;(function()
-    local jobs = {
-        { "Auto Farm", function() return State.Running, State.LastAction end },
-        { "Clear World", function() return Clear.Running, Clear.Status end },
-        { "Farmer", function() return Farmer.Running, Farmer.Status end },
-        { "Splice", function() return Splice.Running, Splice.Status end },
-        { "Dirt Farm", function() return Build.Running, Build.Status end },
-        { "Pabrik", function() return Pabrik.Running, Pabrik.Status end },
-        { "Vending", function() return Vend.Running, Vend.Status end },
-        { "Auto Chat", function() return Spam.On end },
-    }
-    local was, shown = {}, nil
-    task.spawn(function()
-        while alive() do
-            pcall(function()
-                local active = {}
-                for _, job in ipairs(jobs) do
-                    local name, running, detail = job[1], job[2]()
-                    running = running == true
-                    if running then active[#active + 1] = name .. (detail and (": " .. I18N.T(tostring(detail))) or "") end
-                    if was[name] ~= nil and was[name] ~= running then notify(name, running and "Dimulai" or "Berhenti", 3) end
-                    was[name] = running
-                end
-                if Session.Busy and os.clock() - Session.BusyAt > 30 then Session.Busy = nil end
-                local text = Session.Busy and I18N.T(Session.Busy) or active[1] or I18N.T("Siap - tidak ada aktivitas")
-                WindUI:Status("Xoercy.net | " .. text, Session.Busy ~= nil or #active > 0)
-                local all = #active > 0 and table.concat(active, "\n") or I18N.T("Siap - tidak ada aktivitas")
-                if UI.HomeInfo and all ~= shown then shown = all; UI.HomeInfo:SetDesc(all) end
-            end)
-            task.wait(0.4)
-        end
-    end)
-end)()
 if I18N.Ask then
     task.defer(function()
         if not alive() then return end
