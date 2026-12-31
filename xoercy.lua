@@ -10041,6 +10041,270 @@ table.insert(Connections, LocalPlayer.Idled:Connect(function()
 end))
 
 ---------------------------------------------------------------------
+-- BFG: pegang MAGPLANT 5000 Remote -> place di tile BFG -> pegang Fist -> break, berulang
+---------------------------------------------------------------------
+Session.BFG = {
+    Running = false, RunId = 0, Status = "Berhenti",
+    Tiles = {},          -- tile khusus BFG: ["dx,dy"] = true (relatif ke karakter)
+    PutMs = 180, BreakMs = 220, SwitchMs = 150,
+    Placed = 0, Broken = 0, Cycles = 0,
+}
+Config.add("BFG", Session.BFG, { "Tiles", "PutMs", "BreakMs", "SwitchMs" })
+
+do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
+    local BFG = Session.BFG
+    local REMOTE_ID, FIST_ID = 5640, 18
+
+    function BFG.stop(reason)
+        if not BFG.Running and not reason then return end
+        BFG.Running = false
+        BFG.RunId += 1
+        BFG.Status = reason or "Berhenti"
+        if reason then notify("BFG", reason, 4) end
+        if BFG.onChange then BFG.onChange() end
+    end
+
+    -- Cari Remote: utamakan id 5640, cadangan berdasarkan nama.
+    local function findRemote()
+        if invCount(REMOTE_ID) > 0 then return REMOTE_ID end
+        for _, slot in ipairs(Refs.inventoryEntries()) do
+            if string.find(string.lower(itemName(slot.id)), "magplant 5000 remote", 1, true) then
+                return slot.id
+            end
+        end
+        return nil
+    end
+
+    local function held()
+        local ok, id = pcall(function() return tonumber(Refs.Inv.selected) end)
+        return ok and id or nil
+    end
+
+    -- Ganti item yang dipegang di backpack.
+    local function hold(id, live)
+        if held() == id then return true end
+        local inv = Refs.Inv
+        if not inv then return false end
+        pcall(function()
+            if type(inv.select) == "function" then inv:select(id) end
+        end)
+        if held() ~= id then pcall(function() inv.selected = id end) end
+        local untilAt = os.clock() + BFG.SwitchMs / 1000
+        while live() and os.clock() < untilAt do task.wait() end
+        return held() == id
+    end
+
+    -- Place tanpa mengubah grid lokal: tile dianggap terisi hanya kalau server membalas.
+    local function sendRemote(id, x, y, direct)
+        if not direct and Refs.SetTile then
+            local ok, result = pcall(Refs.SetTile, "fg", x, y, id, false, false)
+            if ok and result ~= false then return true end
+        end
+        if NetOk and type(Net) == "table" and type(Net.tile) == "table" then
+            return (pcall(Net.tile.send, { layer = 1, x = x, y = y, id = id, flip = false }))
+        elseif SetTileRemote then
+            return (pcall(SetTileRemote.FireServer, SetTileRemote, "fg", x, y, id, false))
+        end
+        return false
+    end
+
+    local function targets()
+        local px, py = getPlayerTile()
+        if not px then return nil end
+        local list = {}
+        for key in pairs(BFG.Tiles) do
+            local dx, dy = string.match(key, "^(-?%d+),(-?%d+)$")
+            if dx then list[#list + 1] = { x = px + tonumber(dx), y = py + tonumber(dy) } end
+        end
+        table.sort(list, function(a, b)
+            if a.y ~= b.y then return a.y < b.y end
+            return a.x < b.x
+        end)
+        return list
+    end
+
+    -- Magplant / lock / vending tidak pernah dipukul.
+    local function safeBlock(id)
+        return id and id ~= 0 and canBreak(id) and not string.find(string.lower(itemName(id)), "magplant", 1, true)
+    end
+
+    local function pause(ms, live)
+        local untilAt = os.clock() + ms / 1000
+        repeat task.wait() until not live() or os.clock() >= untilAt
+    end
+
+    local function loop(runId)
+        local world = Refs.World
+        local worldName = world and rawget(world, "name")
+        local function live() return alive() and BFG.Running and BFG.RunId == runId end
+        local backgrounds = {} -- tile yang hasil place-nya berupa background
+        local failed, direct = 0, false
+
+        while live() do
+            if State.Running or Clear.Running or Farmer.Running or Splice.Running or Pabrik.Running
+                or Build.Running or Vend.Running then
+                BFG.stop("BFG berhenti: fitur lain dijalankan")
+                return
+            end
+            local w = Refs.World
+            if not w or rawget(w, "name") ~= worldName then
+                BFG.stop("BFG berhenti: world berubah")
+                return
+            end
+            local list = targets()
+            if not list then
+                BFG.Status = "Menunggu karakter masuk world"
+                pause(500, live)
+                continue
+            end
+
+            -- ===== 1) PUT =====
+            local empty = {}
+            for _, t in ipairs(list) do
+                if tileAt("fg", t.x, t.y) == 0 and not backgrounds[t.x .. "," .. t.y] then
+                    empty[#empty + 1] = t
+                end
+            end
+            local sent = {}
+            if #empty > 0 then
+                local remote = findRemote()
+                if not remote then
+                    BFG.stop("MAGPLANT 5000 Remote (id 5640) tidak ada di backpack")
+                    return
+                end
+                BFG.Status = "Pegang MAGPLANT 5000 Remote"
+                if not hold(remote, live) then
+                    if live() then BFG.stop("Gagal memilih Remote. Tekan 'Hubungkan ke game'") end
+                    return
+                end
+                for _, t in ipairs(empty) do
+                    if not live() then return end
+                    local bg = tileAt("bg", t.x, t.y)
+                    BFG.Status = ("Put di (%d,%d)"):format(t.x, t.y)
+                    if sendRemote(remote, t.x, t.y, direct) then
+                        PlacedAt[t.x .. "," .. t.y] = os.clock()
+                        sent[#sent + 1] = { x = t.x, y = t.y, bg = bg }
+                    end
+                    pause(BFG.PutMs, live)
+                end
+                -- tunggu balasan server (maks 1 detik)
+                local untilAt = os.clock() + 1
+                local landed = 0
+                repeat
+                    landed = 0
+                    for _, t in ipairs(sent) do
+                        if tileAt("fg", t.x, t.y) ~= 0 or tileAt("bg", t.x, t.y) ~= t.bg then landed += 1 end
+                    end
+                    if landed >= #sent then break end
+                    task.wait()
+                until not live() or os.clock() >= untilAt
+                for _, t in ipairs(sent) do
+                    if tileAt("fg", t.x, t.y) == 0 and tileAt("bg", t.x, t.y) ~= t.bg then
+                        backgrounds[t.x .. "," .. t.y] = true
+                    end
+                end
+                BFG.Placed += landed
+                if landed > 0 then
+                    failed = 0
+                else
+                    failed += 1
+                    direct = not direct -- coba jalur kirim yang lain
+                    if failed >= 8 then
+                        BFG.stop("Put gagal terus. Cek isi Magplant, jarak tile, dan akses world")
+                        return
+                    end
+                end
+            end
+
+            -- ===== 2) BREAK =====
+            local passes = 0
+            while live() do
+                local remaining = {}
+                for _, t in ipairs(list) do
+                    local fg = tileAt("fg", t.x, t.y)
+                    if safeBlock(fg) then
+                        remaining[#remaining + 1] = { x = t.x, y = t.y }
+                    elseif fg == 0 and backgrounds[t.x .. "," .. t.y] then
+                        if safeBlock(tileAt("bg", t.x, t.y)) then
+                            remaining[#remaining + 1] = { x = t.x, y = t.y, bg = true }
+                        else
+                            backgrounds[t.x .. "," .. t.y] = nil
+                        end
+                    end
+                end
+                if #remaining == 0 then break end
+                if passes == 0 then
+                    BFG.Status = "Pegang Fist"
+                    if not hold(FIST_ID, live) then
+                        if live() then BFG.stop("Gagal memilih Fist (id 18)") end
+                        return
+                    end
+                end
+                passes += 1
+                if passes > 80 then
+                    BFG.stop("Block tidak pecah-pecah. Cek jarak tile dan akses world")
+                    return
+                end
+                for _, t in ipairs(remaining) do
+                    if not live() then return end
+                    BFG.Status = ("Break (%d,%d)"):format(t.x, t.y)
+                    local result, why = tryBreak(t.x, t.y, t.bg == true, false, 0.05, live)
+                    if result == "broke" then BFG.Broken += 1 end
+                    if why == "punch-error" then
+                        BFG.stop("Fungsi pukul error. Tekan 'Hubungkan ke game'")
+                        return
+                    end
+                    pause(BFG.BreakMs, live)
+                end
+            end
+
+            BFG.Cycles += 1
+            if #empty == 0 and passes == 0 then
+                BFG.Status = "Menunggu tile BFG bisa diisi"
+                pause(300, live)
+            else
+                task.wait()
+            end
+        end
+    end
+
+    function BFG.start()
+        if BFG.Running then return end
+        local err
+        if Session.DoorTravel and Session.DoorTravel.Busy then err = "Tunggu Teleport ID Door selesai dulu"
+        elseif not Refs.World then err = "Data world belum ketemu. Tekan 'Hubungkan ke game'"
+        elseif not Refs.Inv then err = "Backpack belum terbaca. Tekan 'Hubungkan ke game'"
+        elseif type(Refs.Punch) ~= "function" then err = "Fungsi pukul belum terbaca. Tekan 'Hubungkan ke game'"
+        elseif next(BFG.Tiles) == nil then err = "Pilih tile BFG dulu di Grid"
+        elseif not getPlayerTile() then err = "Kamu belum masuk world"
+        elseif not findRemote() then err = "MAGPLANT 5000 Remote (id 5640) tidak ada di backpack"
+        end
+        if err then BFG.stop(err) return end
+
+        if State.Running then stopFarm("Dihentikan karena BFG dimulai") end
+        if Clear.Running and stopClear then stopClear("Dihentikan karena BFG dimulai") end
+        if Farmer.Running and stopFarmer then stopFarmer("Dihentikan karena BFG dimulai") end
+        if Splice.Running and Splice.stop then Splice.stop("Dihentikan karena BFG dimulai") end
+        if Pabrik.Running and Pabrik.stop then Pabrik.stop("Dihentikan karena BFG dimulai") end
+        if Build.Running and Build.stop then Build.stop("Dihentikan karena BFG dimulai") end
+        if Vend.Running and Vend.stop then Vend.stop("Dihentikan karena BFG dimulai") end
+
+        BFG.Running = true
+        BFG.RunId += 1
+        BFG.Status = "Memulai"
+        if BFG.onChange then BFG.onChange() end
+        local runId = BFG.RunId
+        task.spawn(function()
+            local ok, problem = pcall(loop, runId)
+            if not ok and alive() and BFG.RunId == runId then
+                warn("[Xoercy.net BFG] " .. tostring(problem))
+                BFG.stop("BFG error: " .. tostring(problem))
+            end
+        end)
+    end
+end)() end
+
+---------------------------------------------------------------------
 -- GUI TAMBAHAN: Grid Tile 5x5 + tombol Fly ▲/▼
 ---------------------------------------------------------------------
 Session.Report("Menyiapkan panel dan kontrol")
@@ -10127,6 +10391,7 @@ UI.GridMode = "farm"
 UI.gridTarget = function()
     if UI.GridMode == "pabrik" then return Pabrik.Tiles end
     if UI.GridMode == "lahan" then return Build.Tiles end
+    if UI.GridMode == "bfg" then return Session.BFG.Tiles end
     return State.Offsets
 end
 
@@ -10178,7 +10443,9 @@ GridStart.Parent = Panel
 Instance.new("UICorner", GridStart).CornerRadius = UDim.new(0, 8)
 UI.GridStart = GridStart
 GridStart.MouseButton1Click:Connect(function()
-    if UI.GridMode == "lahan" then
+    if UI.GridMode == "bfg" then
+        if Session.BFG.Running then Session.BFG.stop() else Session.BFG.start() end
+    elseif UI.GridMode == "lahan" then
         if Build.Running then Build.stop() elseif Build.start then Build.start() end
     elseif UI.GridMode == "pabrik" then
         if Pabrik.Running then Pabrik.stop() else Pabrik.start() end
@@ -10227,7 +10494,12 @@ do (function()
             or (pab and Color3.fromRGB(200, 120, 40) or Color3.fromRGB(36, 45, 68))
         Title.Text = I18N.T(lah and "Tile Break Dirt Farm" or (pab and "Tile Break Pabrik" or "Grid Tile"))
         for key in pairs(CellButtons) do paintCell(key) end
-        if lah then
+        if UI.GridMode == "bfg" then
+            ModeBtn.Text, Title.Text = "BFG", "Tile BFG"
+            ModeBtn.BackgroundColor3 = Color3.fromRGB(139, 92, 246)
+            GridStart.Text = Session.BFG.Running and "STOP BFG" or "START BFG"
+            GridStart.BackgroundColor3 = Session.BFG.Running and Color3.fromRGB(220, 76, 88) or COLOR_ON
+        elseif lah then
             GridStart.Text = I18N.T(Build.Running and "STOP DIRT FARM" or "START DIRT FARM")
             GridStart.BackgroundColor3 = Build.Running and Color3.fromRGB(220, 76, 88) or COLOR_ON
         elseif pab then
@@ -10244,8 +10516,8 @@ do (function()
         UI.GridMode = m
         apply()
     end
-    ModeBtn.MouseButton1Click:Connect(function() -- Farm -> Pabrik -> Lahan -> Farm
-        local nxt = { farm = "pabrik", pabrik = "lahan", lahan = "farm" }
+    ModeBtn.MouseButton1Click:Connect(function() -- Farm -> Pabrik -> Lahan -> BFG -> Farm
+        local nxt = { farm = "pabrik", pabrik = "lahan", lahan = "bfg", bfg = "farm" }
         UI.setGridMode(nxt[UI.GridMode] or "farm")
     end)
     apply()
@@ -10537,6 +10809,69 @@ safe(function()
         Callback = function() GridGui.Enabled = true end,
     })
 end)
+
+-- ===== TAB: BFG =====
+do (function()
+    local BFG = Session.BFG
+    local tab = makeTab("BFG", "zap", "farm")
+    local status, toggle
+    safe(function() status = tab:Paragraph({ Title = "Status BFG", Desc = "-" }) end)
+    local ctl = box(tab, "Kontrol", true)
+    local speed = box(tab, "Kecepatan", true)
+    safe(function()
+        toggle = ctl:Toggle({
+            Title = "Auto BFG",
+            Desc = "Remote (5640) put di tile BFG, ganti Fist (18), break, lalu ulang",
+            Value = false,
+            Callback = function(on)
+                if on then BFG.start() elseif BFG.Running then BFG.stop() end
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Pilih tile BFG",
+            Desc = "Buka Grid mode BFG, tengah = karakter",
+            Callback = function()
+                UI.setGridMode("bfg")
+                UI.GridGui.Enabled = true
+            end,
+        })
+    end)
+    addNumber(speed, {
+        Title = "Speed Put (ms)", Desc = "Jeda setelah tiap put",
+        Min = 100, Max = 1000, Step = 10, Default = BFG.PutMs,
+        Callback = function(v) BFG.PutMs = math.floor(v) end,
+    })
+    addNumber(speed, {
+        Title = "Speed Break (ms)", Desc = "Jeda setelah tiap pukulan (terlalu kecil bisa ditolak server)",
+        Min = 150, Max = 1000, Step = 10, Default = BFG.BreakMs,
+        Callback = function(v) BFG.BreakMs = math.floor(v) end,
+    })
+    addNumber(speed, {
+        Title = "Speed Switch (ms)", Desc = "Jeda setelah ganti Remote / Fist",
+        Min = 0, Max = 1000, Step = 10, Default = BFG.SwitchMs,
+        Callback = function(v) BFG.SwitchMs = math.floor(v) end,
+    })
+
+    -- samakan toggle, tombol Grid, dan teks status dengan keadaan BFG
+    BFG.onChange = function()
+        if toggle then pcall(function() toggle:Set(BFG.Running) end) end
+        if UI.GridMode == "bfg" then UI.setGridMode("bfg") end
+    end
+    local shown
+    task.spawn(function()
+        while alive() do
+            local text = ("Status : %s\nKeterangan : %s\nPut / Break / Putaran : %d / %d / %d"):format(
+                BFG.Running and "JALAN" or "BERHENTI", BFG.Status, BFG.Placed, BFG.Broken, BFG.Cycles)
+            if status and text ~= shown and UI.visible("BFG") then
+                shown = text
+                pcall(function() status:SetDesc(text) end)
+            end
+            task.wait(0.3)
+        end
+    end)
+end)() end
 
 -- ===== TAB: CLEAR WORLD =====
 local ClearTab = makeTab("Clear World", "eraser", "farm")
@@ -11016,7 +11351,7 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
 
     local function anyRunning()
         return State.Running or Clear.Running or Farmer.Running or Splice.Running or Spam.On
-            or Pabrik.Running or Build.Running
+            or Pabrik.Running or Build.Running or Session.BFG.Running
     end
 
     -- Catat aktivitas yang sedang jalan (untuk dilanjutkan nanti)
@@ -11024,13 +11359,14 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
         local tx, ty = Auto.here()
         return {
             farm = State.Running and not State.Override, clear = Clear.Running, farmer = Farmer.Running,
-            spam = Spam.On, splice = Splice.Running, pabrik = Pabrik.Running, build = Build.Running,
+            spam = Spam.On, bfg = Session.BFG.Running, splice = Splice.Running, pabrik = Pabrik.Running, build = Build.Running,
             world = worldName(), tx = tx, ty = ty,
         }
     end
 
     local function stopAll()
         Auto.stopWalk()
+        if Session.BFG.Running then Session.BFG.stop() end
         if Pabrik.Running then Pabrik.stop() end
         if Build.Running then Build.stop() end
         if State.Running then stopFarm() end
@@ -11108,7 +11444,15 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
             if UI.SpamToggle then pcall(function() UI.SpamToggle:Set(true) end) end
             Spam.On = true
         end
-        if saved.build then
+        if saved.bfg then
+            -- tile BFG relatif ke karakter: balik ke posisi awal dulu
+            local hx, hy = Auto.here()
+            if saved.tx and (hx ~= saved.tx or hy ~= saved.ty) and not Auto.walkTo(saved.tx, saved.ty, 45) then
+                notify("Penjaga", "Gagal balik ke posisi BFG. BFG tidak dilanjutkan", 6)
+                return
+            end
+            if stillBack(token) then Session.BFG.start() end
+        elseif saved.build then
             if stillBack(token) then Build.start() end
         elseif saved.pabrik then
             if stillBack(token) then Pabrik.start() end
@@ -13824,6 +14168,7 @@ local function reconnect(show)
     -- hentikan Clear / Farmer dulu
     if Clear.Running then stopClear("Dihentikan: hubungkan ulang ke game") end
     if Farmer.Running then stopFarmer("Dihentikan: hubungkan ulang ke game") end
+    if Session.BFG.Running then Session.BFG.stop("Dihentikan: hubungkan ulang ke game") end
     Auto.resetReach()
     -- 1) cari isi tas cepat lalu langsung isi dropdown (tidak menunggu scan getgc yang lama)
     if pcall(Anim.quickRefs) and Refs.Inv then
@@ -14208,6 +14553,7 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
     local features = {
         { "Auto Farm", function() return State.Running and not State.Override end,
             function() return tostring(State.LastAction) .. " | pecah " .. State.Broken end },
+        { "BFG", function() return Session.BFG.Running end, function() return Session.BFG.Status end },
         { "Clear World", function() return Clear.Running end, function() return Clear.Status end },
         { "Farmer", function() return Farmer.Running end, function() return Farmer.Status end },
         { "Splice", function() return Splice.Running end, function() return Splice.Status end },
@@ -14437,6 +14783,7 @@ Session.Cleanup = function()
     Session.CloseBoot()
     if Session.DoorTravel then Session.DoorTravel.cancel() end
     State.Running = false
+    Session.BFG.Running = false
     Clear.Running = false
     Farmer.Running = false
     Spam.On = false
