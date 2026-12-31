@@ -576,6 +576,8 @@ local Land = {
     Gap = 2,          -- jarak antar baris (2 = ada 1 tile kosong untuk pohon)
     Rows = 10,        -- jumlah baris
     Stairs = true,    -- ujung baris dibuka bergantian kiri/kanan (jalan naik-turun seperti tangga)
+    Picture = true,   -- bentuk sesuai gambar: selebar world, ujung kiri & kanan kosong
+    Margin = 2,       -- jumlah kolom kosong di tiap ujung
 }
 
 -- Bangun Lahan
@@ -600,6 +602,9 @@ local Build = {
     BreakTimes = {},     -- tile yang terus balik lagi setelah digali
     LavaSkip = {},       -- jeda singkat hanya jika pukulan lava gagal
     LavaCleared = 0,
+    FindSeed = true,     -- tidak ada seed & pohon: sisakan block untuk cari seed
+    LevelSkip = {},
+    Marks = {},          -- [baris] = sudah ditanami
     PunchMs = 200,       -- jeda tangan Dirt Farm; tidak mengubah Auto Farm / Pabrik
     Reserve = 0,         -- block yang tidak boleh dipasang (disisakan untuk bikin seed)
     RESERVE = 10,        -- sisakan block segini saat produksi
@@ -1630,8 +1635,8 @@ Farmer.HarvestMs = math.max(Farmer.HarvestMs, 140)
 Farmer.PlantMs = math.max(Farmer.PlantMs, 140)
 Config.add("Misc", Misc, { "Speed" })
 Config.add("Chat", Spam, { "Texts", "IntervalSec" })
-Config.add("Lahan", Land, { "X0", "X1", "Y0" })
-Config.add("Bangun", Build, { "BlockId", "ThenPabrik", "BreakX", "BreakY", "Tiles" })
+Config.add("Lahan", Land, { "X0", "X1", "Y0", "Picture", "Margin" })
+Config.add("Bangun", Build, { "BlockId", "ThenPabrik", "FindSeed", "BreakX", "BreakY", "Tiles" })
 Config.add("Vending", Vend, { "Mode", "Point", "Items", "DropX", "DropY" })
 Config.add("Pabrik", Pabrik, {
     "SeedId", "WholeWorld", "Tiles", "BreakX", "BreakY",
@@ -7014,6 +7019,12 @@ end
 local function landRows()
     local w = Refs.World
     if not w then return {} end
+    if Land.Picture then
+        -- selebar world, mulai dari paling atas; baris sejajar dengan pijakan pintu
+        local door = w.spawn and tonumber(w.spawn.Y)
+        Land.X0, Land.X1 = 0, w.w - 1
+        Land.Y0 = (door and (door + 1) % 2 == 1) and 1 or 2
+    end
     local x0 = math.clamp(math.floor(math.min(Land.X0, Land.X1)), 0, w.w - 1)
     local x1 = math.clamp(math.floor(math.max(Land.X0, Land.X1)), 0, w.w - 1)
     local y0 = math.max(1, math.floor(Land.Y0))
@@ -7066,6 +7077,12 @@ local function landCols(k)
     local x0 = math.clamp(math.floor(math.min(Land.X0, Land.X1)), 0, w.w - 1)
     local x1 = math.clamp(math.floor(math.max(Land.X0, Land.X1)), 0, w.w - 1)
     local cols = {}
+    if Land.Picture then
+        local m = math.clamp(math.floor(Land.Margin), 1, 4)
+        if x1 - x0 < m * 2 + 1 then m = 0 end
+        for x = x0 + m, x1 - m do cols[#cols + 1] = x end
+        return cols
+    end
     if x1 - x0 < 4 then -- terlalu sempit untuk tangga
         for x = x0, x1 do cols[#cols + 1] = x end
     elseif k % 2 == 0 then
@@ -8663,6 +8680,8 @@ local function placeBuild(t, s)
     return true
 end
 
+function Build.margin() return Land.Picture and math.clamp(math.floor(Land.Margin), 1, 4) or 0 end
+
 -- Rencana lahan: baris, kolom block & lubang tangga tiap baris
 function Build.plan()
     local w = Refs.World
@@ -8755,9 +8774,10 @@ function Build.carveList(P)
     for k = 1, P.K do
         local y = P.rows[k]
         local d = ((k - 1) % 2 == 0) and 1 or -1
+        if Land.Picture then d *= (Build.FirstDir or 1) end
         pass, direction = k, d
         local up = nil -- lubang ujung awal baris di atasnya, dibuka dari celah ini
-        if k > 1 and #P.holes[k - 1] > 0 then
+        if not Land.Picture and k > 1 and #P.holes[k - 1] > 0 then
             local ph = P.holes[k - 1]
             up = (d == -1) and ph[1] or ph[#ph]
         end
@@ -8770,7 +8790,11 @@ function Build.carveList(P)
             if x == up then add(x, P.rows[k - 1], "hole") end
         end
         -- lubang ujung akhir baris ini = jalan turun ke celah baris bawahnya
-        if k < P.K and #P.holes[k] > 0 then
+        if Land.Picture then
+            -- semua tile di kedua ujung baris ini ikut dipecah
+            local h = P.holes[k]
+            for i = (d == 1) and 1 or #h, (d == 1) and #h or 1, d do add(h[i], y, "hole") end
+        elseif k < P.K and #P.holes[k] > 0 then
             local h = P.holes[k]
             add((d == 1) and h[#h] or h[1], y, "hole")
         end
@@ -9709,9 +9733,403 @@ local function buildLoop(runId)
     releaseInput()
 end
 
+---------------------------------------------------------------------
+-- DIRT FARM "SESUAI GAMBAR": 2 tile kosong di ujung, baris selang-seling
+---------------------------------------------------------------------
+-- Naik / turun baris lewat lubang sementara: pecah 1 block, lewat, lalu pasang lagi.
+function Build.here()
+    local s = playerState()
+    if not s or s.dead or not s.grounded then return nil end
+    local x, y = startNode(s)
+    return s, x, y
+end
+
+function Build.refill(x, y)
+    local s = Build.here()
+    if not s or fgIdAt(x, y) ~= 0 or not stateReaches(s, x, y, buildReach() - 0.08) then return false end
+    local keep = Build.Reserve
+    Build.Reserve = 0
+    local ok = placeBuild({ x = x, y = y, idx = y * Refs.World.w + x }, s)
+    Build.Reserve = keep
+    if ok then waitAuto(State.PlaceMs) end
+    return ok
+end
+
+function Build.open(x, y, live)
+    for _ = 1, 40 do
+        if not live() then return false end
+        if fgIdAt(x, y) == 0 then return true end
+        local r = Build.punch(x, y, false, live)
+        if r == nil then return false end
+    end
+    return fgIdAt(x, y) == 0
+end
+
+function Build.climbOne(P, live)
+    local s, sx, sy = Build.here()
+    if not s then return false end
+    local yr = sy - 1 -- baris tepat di atas kepala
+    local list = {}
+    for c = P.x0, P.x1 do
+        for _, ax in ipairs({ c + 1, c - 1 }) do
+            if ax >= P.x0 and ax <= P.x1 and Build.done(ax, yr) and openAt(ax, yr - 1) and openAt(c, yr - 1)
+                and (fgIdAt(c, yr) == 0 or canBreak(fgIdAt(c, yr))) then
+                list[#list + 1] = { c = c, ax = ax, cost = abs(c - sx) + (fgIdAt(c, yr) == 0 and 0 or 3) }
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.cost < b.cost end)
+    local cancel = function() return not live() end
+    for i = 1, math.min(4, #list) do
+        local t = list[i]
+        if not live() then return false end
+        local _, cx = Build.here()
+        if cx == t.c or walkTo(t.c, sy, 20, cancel) then
+            Build.Status = ("Naik lewat lubang (%d,%d)"):format(t.c, yr)
+            if Build.open(t.c, yr, live) then
+                if walkTo(t.ax, yr - 1, 12, cancel) then
+                    Build.refill(t.c, yr) -- tutup lagi lubangnya
+                    return true
+                end
+                Build.refill(t.c, yr)
+            end
+        end
+    end
+    return false
+end
+
+function Build.descendOne(P, live)
+    local s, sx, sy = Build.here()
+    if not s then return false end
+    local yr = sy + 1 -- lantai yang dipijak
+    local list = {}
+    for x = P.x0, P.x1 do
+        if Build.done(x, yr) and canBreak(fgIdAt(x, yr)) and Build.done(x, yr + 2) then list[#list + 1] = x end
+    end
+    table.sort(list, function(a, b) return abs(a - sx) < abs(b - sx) end)
+    local cancel = function() return not live() end
+    for i = 1, math.min(4, #list) do
+        local x = list[i]
+        if not live() then return false end
+        local _, cx = Build.here()
+        if cx == x or walkTo(x, sy, 20, cancel) then
+            Build.Status = ("Turun lewat lubang (%d,%d)"):format(x, yr)
+            if Build.open(x, yr, live) then
+                local untilAt = os.clock() + 2.5
+                while live() and os.clock() < untilAt do
+                    local _, _, ny = Build.here()
+                    if ny and ny > sy then break end
+                    task.wait(0.05)
+                end
+                Build.refill(x, yr)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- level k = berdiri di atas baris k
+function Build.goLevel(P, k, live)
+    local target, fails = P.rows[k] - 1, 0
+    for _ = 1, 120 do
+        if not live() then return false end
+        local s, _, sy = Build.here()
+        if not s then
+            waitAuto(150)
+        elseif sy == target then
+            return true
+        else
+            local ok
+            if sy > target then ok = Build.climbOne(P, live) else ok = Build.descendOne(P, live) end
+            if not ok then
+                if walkTo(P.cols[k][1], target, 12, function() return not live() end) then return true end
+                fails += 1
+                table.clear(BadEdge)
+                if fails >= 3 then return false end
+                waitAuto(500)
+            end
+        end
+    end
+    return false
+end
+
+function Build.missing(P, k)
+    local y, list, now = P.rows[k], {}, os.clock()
+    for _, x in ipairs(P.cols[k]) do
+        local idx = y * P.W + x
+        if not Build.done(x, y) and not skipped(Build.Skip, idx, now) then
+            list[#list + 1] = { x = x, y = y, idx = idx }
+        end
+    end
+    return list
+end
+
+function Build.lowestMissing(P)
+    for k = P.K, 1, -1 do
+        if #Build.missing(P, k) > 0 then return k end
+    end
+    return nil
+end
+
+-- Pasang baris k dari bawah (berdiri di baris k+1), sisakan 1 lubang untuk naik.
+function Build.buildRow(P, k, live)
+    if k >= P.K or not Build.goLevel(P, k + 1, live) then
+        Build.placeStep(P) -- cara lama sebagai cadangan
+        return
+    end
+    local y = P.rows[k]
+    local missing = Build.missing(P, k)
+    local hole = nil
+    local _, sx = Build.here()
+    if k > 1 and sx and invCount(Build.BlockId) - Build.Reserve >= #missing then
+        local best
+        for _, t in ipairs(missing) do
+            if t.x + 1 <= P.x1 - Build.margin() or t.x - 1 >= P.x0 + Build.margin() then
+                local d = abs(t.x - sx)
+                if not best or d < best then best, hole = d, t.x end
+            end
+        end
+    end
+    local todo = {}
+    for _, t in ipairs(missing) do
+        if t.x ~= hole then todo[#todo + 1] = t end
+    end
+    while live() and #todo > 0 and invCount(Build.BlockId) > Build.Reserve do
+        local s = Build.here()
+        if not s then
+            waitAuto(150)
+        else
+            table.sort(todo, function(a, b) return abs(a.x + 0.5 - s.x) < abs(b.x + 0.5 - s.x) end)
+            local t = todo[1]
+            if not stateReaches(s, t.x, t.y, buildReach() - 0.15) then
+                if not walkTo(t.x, y + 1, 20, function() return not live() end) then
+                    skipTile(Build.Skip, t.idx, 20)
+                    table.remove(todo, 1)
+                end
+            else
+                if fgIdAt(t.x, t.y) ~= 0 and not Build.open(t.x, t.y, live) then
+                    skipTile(Build.Skip, t.idx, 1800)
+                elseif placeBuild(t, s) then
+                    waitAuto(State.PlaceMs)
+                else
+                    skipTile(Build.Skip, t.idx, 20)
+                end
+                table.remove(todo, 1)
+            end
+        end
+    end
+    if live() and hole and #todo == 0 then
+        if not Build.climbOne(P, live) then Build.refill(hole, y) end
+    end
+end
+
+-- Tile tanam kosong & pohon di atas 1 baris
+function Build.levelInfo(P, k, seed)
+    local y, set, free, ready, growing, nextAt = P.rows[k] - 1, {}, 0, 0, 0, nil
+    local st = workspace:GetServerTimeNow()
+    for _, x in ipairs(P.cols[k]) do
+        if Build.done(x, y + 1) then
+            local id = fgIdAt(x, y)
+            if id == 0 then
+                if seed and plantSpotOk(x, y, seed) then
+                    set[y * P.W + x] = true
+                    free += 1
+                end
+            elseif id == seed then
+                local at = treeReadyAt(x, y, id)
+                if at and st >= at then
+                    ready += 1
+                elseif at then
+                    growing += 1
+                    if not nextAt or at - st < nextAt then nextAt = at - st end
+                end
+            end
+        end
+    end
+    return { set = set, free = free, ready = ready, growing = growing, nextAt = nextAt }
+end
+
+function Build.scanLevels(P, seed)
+    local all = { ready = 0, growing = 0, free = 0, nextAt = nil, readyK = nil, freeK = nil }
+    local _, _, sy = Build.here()
+    local readyD, freeD
+    for k = 1, P.K do
+        local v = Build.levelInfo(P, k, seed)
+        local d = abs((sy or 0) - (P.rows[k] - 1))
+        local blocked = (Build.LevelSkip[k] or 0) > os.clock()
+        all.ready += v.ready
+        all.growing += v.growing
+        all.free += v.free
+        if v.nextAt and (not all.nextAt or v.nextAt < all.nextAt) then all.nextAt = v.nextAt end
+        if not blocked and v.ready > 0 and (not readyD or d < readyD) then readyD, all.readyK = d, k end
+        if not blocked and v.free > 0 and (not freeD or d < freeD) then freeD, all.freeK = d, k end
+    end
+    return all
+end
+
+function Build.pickLevel(P, k, live, ids)
+    if not Drops.list then return end
+    local y = P.rows[k] - 1
+    Move.fetchDrops(live, 999, function(d)
+        return math.floor(d.y) == y and d.x >= P.x0 and d.x < P.x1 + 1 and (not ids or ids[d.id] == true)
+    end, 20)
+end
+
+function Build.workLevel(P, k, o, harvest, live)
+    if not Build.goLevel(P, k, live) then
+        Build.LevelSkip[k] = os.clock() + 30
+        Build.Status = ("Baris y %d belum terjangkau, dicoba lagi nanti"):format(P.rows[k])
+        return
+    end
+    local before = Build.levelInfo(P, k, o.seed)
+    o.plantSet = before.set
+    table.clear(Build.Row)
+    local y = P.rows[k] - 1
+    for _ = 1, 250 do
+        if not live() then return end
+        FC = Build.cfg(o, harvest, not harvest)
+        FC.area = function(x, ty) return ty == y and x >= P.x0 and x <= P.x1 end
+        if fieldStep() == "idle" then break end
+        task.wait()
+    end
+    if harvest then Build.pickLevel(P, k, live) end
+    local after = Build.levelInfo(P, k, o.seed)
+    if after.ready == before.ready and after.free == before.free then
+        Build.LevelSkip[k] = os.clock() + 30
+    elseif not harvest then
+        Build.Marks[k] = true
+    end
+end
+
+-- Menunggu: ambil block / seed yang dijatuhkan di area farm
+function Build.watchDrops(P, live, ids)
+    for _, d in ipairs(Drops.snapshot()) do
+        if ids[d.id] and d.x >= P.x0 - 2 and d.x < P.x1 + 3 then
+            local dy = math.floor(d.y)
+            for k = 1, P.K do
+                if P.rows[k] - 1 == dy then
+                    if Build.goLevel(P, k, live) then
+                        Move.fetchDrops(live, 999, function(v) return ids[v.id] == true and math.floor(v.y) == dy end, 20)
+                    end
+                    return
+                end
+            end
+        end
+    end
+end
+
+function Build.pictureLoop(runId)
+    local function live() return Build.Running and alive() and Build.RunId == runId end
+    local seed = seedOfBlock(Build.BlockId)
+    local o = { seed = seed, block = Build.BlockId, live = live }
+    local ids = { [Build.BlockId] = true }
+    if seed then ids[seed] = true end
+    local harvesting, swept = false, false
+    Build.LevelSkip, Build.Marks = {}, {}
+    do
+        local s, P = playerState(), Build.plan()
+        Build.FirstDir = (s and P and s.x > (P.x0 + P.x1) / 2) and -1 or 1
+    end
+    while live() do
+        task.wait()
+        local P = Build.plan()
+        if not P then
+            Build.stop("Tidak ada baris Dirt Farm di world ini")
+            break
+        end
+        Build.ActivePlan = P
+        if Build.lavaStep(P, live) then continue end
+        if Build.Surface == nil then Build.Surface = Build.findSurface(P) end
+        local carve = Build.carveList(P)
+        local info = landInfo(Build.BlockId, P, carve)
+        Build.Info, Build.InfoAt = info, os.clock()
+
+        -- 1) PECAH dari atas ke bawah
+        if #carve > 0 then
+            Build.Reserve = 0
+            Build.Phase = ("Pecah: sisa %d tile"):format(#carve)
+            local r = Build.carveStep(P, carve, live)
+            if r ~= "none" then continue end
+        elseif not swept then
+            swept = true
+            Build.Phase = "Ambil block hasil pecahan"
+            Build.sweep(P, live, ids, 60)
+            continue
+        end
+
+        local have = invCount(Build.BlockId)
+        local seeds = seed and invCount(seed) or 0
+        local trees = Build.scanLevels(P, seed)
+        local k = Build.lowestMissing(P)
+        -- sisakan block hanya kalau tidak punya seed & pohon sama sekali
+        Build.Reserve = (Build.FindSeed and seed and k and seeds == 0 and trees.ready + trees.growing == 0
+            and info.need > have) and Build.RESERVE or 0
+
+        if not k and info.need > 0 and (o.retry or 0) < 2 then -- ada yang sempat dilewati: coba lagi
+            o.retry = (o.retry or 0) + 1
+            table.clear(Build.Skip)
+            table.clear(BadEdge)
+            Reach = nil
+            if not waitAuto(1500) then break end
+            continue
+        end
+        if not k and trees.ready + trees.growing == 0 then
+            Build.Phase = "Bersihkan drop terakhir"
+            Build.sweep(P, live, nil, 90)
+            if not live() then break end
+            Build.stop("Dirt Farm selesai (" .. info.done .. " block"
+                .. (info.need > 0 and (", " .. info.need .. " tile tidak terjangkau") or "") .. ")")
+            if Build.ThenPabrik then
+                if not Pabrik.SeedId then Pabrik.SeedId = seed end
+                Pabrik.start()
+            end
+            break
+        end
+
+        -- 2) PANEN kalau block habis dan ada pohon siap (selesaikan semua dulu)
+        if trees.ready == 0 then harvesting = false end
+        if trees.readyK and (harvesting or have <= Build.Reserve or not k) then
+            harvesting = true
+            Build.Phase = ("Panen: %d pohon siap"):format(trees.ready)
+            Build.workLevel(P, trees.readyK, o, true, live)
+        elseif k and have > Build.Reserve then
+            -- 3) PASANG ke atas
+            Build.Phase = ("Pasang ke atas: sisa %d tile, punya %d"):format(info.need, have)
+            Build.buildRow(P, k, live)
+            if not waitAuto(100) then break end
+        elseif seeds > 0 and trees.freeK then
+            -- 4) TANAM
+            Build.Phase = ("Tanam seed: punya %d"):format(seeds)
+            Build.workLevel(P, trees.freeK, o, false, live)
+        elseif trees.growing > 0 then
+            Build.Phase = ("Menunggu %d pohon tumbuh"):format(trees.growing)
+                .. (trees.nextAt and (" (" .. waitText(trees.nextAt) .. ")") or "")
+            Build.watchDrops(P, live, ids)
+            if not waitAuto(1000) then break end
+        elseif Build.FindSeed and seed and have > 0 and seeds == 0 and trees.free > 0 then
+            -- pasang-pecah sisa block untuk mencari seed
+            Build.Phase = "Cari seed dari sisa block"
+            Build.Reserve = 0
+            if not Build.bootstrap(o) and not waitAuto(1500) then break end
+        else
+            Build.Phase = "Menunggu dirt / seed"
+            Build.Status = "Jatuhkan / berikan dirt atau seed di area farm"
+            Build.watchDrops(P, live, ids)
+            if not waitAuto(1500) then break end
+        end
+    end
+    releaseInput()
+end
+
 function Build.start()
     if Build.Running then return end
     local err
+    if not Build.BlockId then -- belum dipilih: pakai Dirt dari tas
+        for _, slot in ipairs(Refs.inventoryEntries()) do
+            if string.lower(itemName(slot.id)) == "dirt" then Build.BlockId = slot.id; break end
+        end
+    end
     local it = Build.BlockId and ItemDB[Build.BlockId]
     if not Refs.World then
         err = "Data world belum ketemu. Tekan 'Hubungkan ke game'"
@@ -9756,7 +10174,7 @@ function Build.start()
     if UI.BuildToggle then pcall(function() UI.BuildToggle:Set(true) end) end
     local id = Build.RunId
     task.spawn(function()
-        local ok, e = pcall(buildLoop, id)
+        local ok, e = pcall(Land.Picture and Build.pictureLoop or buildLoop, id)
         if not ok then
             warn("[Xoercy.net] Bangun Dirt Farm error: " .. tostring(e))
             if Build.Running then Build.stop("Error: " .. tostring(e)) end
@@ -10045,11 +10463,12 @@ end))
 ---------------------------------------------------------------------
 Session.BFG = {
     Running = false, RunId = 0, Status = "Berhenti",
+    Item = 0,            -- 0 = otomatis MAGPLANT 5000 Remote, selain itu id item pilihan
     Tiles = {},          -- tile khusus BFG: ["dx,dy"] = true (relatif ke karakter)
     PutMs = 180, BreakMs = 220, SwitchMs = 150,
     Placed = 0, Broken = 0, Cycles = 0,
 }
-Config.add("BFG", Session.BFG, { "Tiles", "PutMs", "BreakMs", "SwitchMs" })
+Config.add("BFG", Session.BFG, { "Item", "Tiles", "PutMs", "BreakMs", "SwitchMs" })
 
 do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
     local BFG = Session.BFG
@@ -10075,6 +10494,21 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
         return nil
     end
 
+    -- Item yang di-put: pilihan user, atau Remote kalau otomatis.
+    local function pickItem()
+        if BFG.Item ~= 0 then
+            if invCount(BFG.Item) > 0 then return BFG.Item end
+            return nil, itemName(BFG.Item) .. " habis / tidak ada di backpack"
+        end
+        local id = findRemote()
+        if id then return id end
+        return nil, "MAGPLANT 5000 Remote (id 5640) tidak ada di backpack"
+    end
+
+    local function isRemote(id)
+        return id == REMOTE_ID or string.find(string.lower(itemName(id)), "remote", 1, true) ~= nil
+    end
+
     local function held()
         local ok, id = pcall(function() return tonumber(Refs.Inv.selected) end)
         return ok and id or nil
@@ -10095,15 +10529,15 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
     end
 
     -- Place tanpa mengubah grid lokal: tile dianggap terisi hanya kalau server membalas.
-    local function sendRemote(id, x, y, direct)
+    local function sendRemote(id, x, y, direct, layer)
         if not direct and Refs.SetTile then
-            local ok, result = pcall(Refs.SetTile, "fg", x, y, id, false, false)
+            local ok, result = pcall(Refs.SetTile, layer, x, y, id, false, false)
             if ok and result ~= false then return true end
         end
         if NetOk and type(Net) == "table" and type(Net.tile) == "table" then
-            return (pcall(Net.tile.send, { layer = 1, x = x, y = y, id = id, flip = false }))
+            return (pcall(Net.tile.send, { layer = (layer == "bg") and 2 or 1, x = x, y = y, id = id, flip = false }))
         elseif SetTileRemote then
-            return (pcall(SetTileRemote.FireServer, SetTileRemote, "fg", x, y, id, false))
+            return (pcall(SetTileRemote.FireServer, SetTileRemote, layer, x, y, id, false))
         end
         return false
     end
@@ -10160,28 +10594,34 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
 
             -- ===== 1) PUT =====
             local empty = {}
+            local chosen = BFG.Item ~= 0 and ItemDB[BFG.Item]
+            local layer = (chosen and chosen.background) and "bg" or "fg"
             for _, t in ipairs(list) do
-                if tileAt("fg", t.x, t.y) == 0 and not backgrounds[t.x .. "," .. t.y] then
+                if tileAt("fg", t.x, t.y) == 0 and (layer == "fg" or tileAt("bg", t.x, t.y) == 0)
+                    and not backgrounds[t.x .. "," .. t.y] then
                     empty[#empty + 1] = t
                 end
             end
             local sent = {}
             if #empty > 0 then
-                local remote = findRemote()
+                local remote, why = pickItem()
                 if not remote then
-                    BFG.stop("MAGPLANT 5000 Remote (id 5640) tidak ada di backpack")
+                    BFG.stop(why)
                     return
                 end
-                BFG.Status = "Pegang MAGPLANT 5000 Remote"
+                local name = itemName(remote)
+                BFG.Status = "Pegang " .. name
                 if not hold(remote, live) then
-                    if live() then BFG.stop("Gagal memilih Remote. Tekan 'Hubungkan ke game'") end
+                    if live() then BFG.stop("Gagal memilih " .. name .. ". Tekan 'Hubungkan ke game'") end
                     return
                 end
                 for _, t in ipairs(empty) do
                     if not live() then return end
+                    if not isRemote(remote) and invCount(remote) <= 0 then break end
                     local bg = tileAt("bg", t.x, t.y)
                     BFG.Status = ("Put di (%d,%d)"):format(t.x, t.y)
-                    if sendRemote(remote, t.x, t.y, direct) then
+                    if sendRemote(remote, t.x, t.y, direct, layer) then
+                        if not isRemote(remote) and Refs.Inv then pcall(function() Refs.Inv:remove(remote, 1) end) end
                         PlacedAt[t.x .. "," .. t.y] = os.clock()
                         sent[#sent + 1] = { x = t.x, y = t.y, bg = bg }
                     end
@@ -10210,7 +10650,7 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
                     failed += 1
                     direct = not direct -- coba jalur kirim yang lain
                     if failed >= 8 then
-                        BFG.stop("Put gagal terus. Cek isi Magplant, jarak tile, dan akses world")
+                        BFG.stop("Put gagal terus. Cek isi item / Magplant, jarak tile, dan akses world")
                         return
                     end
                 end
@@ -10277,7 +10717,7 @@ do (function() -- fungsi sendiri: variabel di dalam tidak ikut batas 200 local
         elseif type(Refs.Punch) ~= "function" then err = "Fungsi pukul belum terbaca. Tekan 'Hubungkan ke game'"
         elseif next(BFG.Tiles) == nil then err = "Pilih tile BFG dulu di Grid"
         elseif not getPlayerTile() then err = "Kamu belum masuk world"
-        elseif not findRemote() then err = "MAGPLANT 5000 Remote (id 5640) tidak ada di backpack"
+        elseif not pickItem() then err = select(2, pickItem())
         end
         if err then BFG.stop(err) return end
 
@@ -10821,12 +11261,65 @@ do (function()
     safe(function()
         toggle = ctl:Toggle({
             Title = "Auto BFG",
-            Desc = "Remote (5640) put di tile BFG, ganti Fist (18), break, lalu ulang",
+            Desc = "Put item BFG di tile, ganti Fist (18), break, lalu ulang",
             Value = false,
             Callback = function(on)
                 if on then BFG.start() elseif BFG.Running then BFG.stop() end
             end,
         })
+    end)
+    local AUTO = "Otomatis: MAGPLANT 5000 Remote"
+    local dropdown, lastList = nil, nil
+    local function itemValues()
+        local values, seen, current = { AUTO }, {}, AUTO
+        for _, slot in ipairs(Refs.inventoryEntries()) do
+            local id = slot.id
+            if id ~= 18 and not seen[id] and not Refs.protectedItem(id) then
+                seen[id] = true
+                local label = ("%s x%d [%d]"):format(itemName(id), invCount(id), id)
+                values[#values + 1] = label
+                if id == BFG.Item then current = label end
+            end
+        end
+        if BFG.Item ~= 0 and current == AUTO then
+            current = ("%s x0 [%d]"):format(itemName(BFG.Item), BFG.Item)
+            values[#values + 1] = current
+        end
+        return values, current
+    end
+    local function refreshItems(force)
+        if not dropdown then return end
+        local values, current = itemValues()
+        local key = table.concat(values, "|")
+        if not force and key == lastList then return end
+        lastList = key
+        pcall(function() dropdown:Refresh(values) end)
+        pcall(function() dropdown:Select(current) end)
+    end
+    safe(function()
+        dropdown = ctl:Dropdown({
+            Title = "Item BFG",
+            Desc = "Item di backpack yang di-put. Default: Magplant Remote",
+            Values = { AUTO },
+            Value = AUTO,
+            Callback = function(opt)
+                if type(opt) == "table" then opt = opt[1] end
+                if type(opt) ~= "string" then return end
+                BFG.Item = tonumber(string.match(opt, "%[(%d+)%]$")) or 0
+            end,
+        })
+    end)
+    safe(function()
+        ctl:Button({
+            Title = "Refresh daftar item",
+            Callback = function() UI.later("bfg-items", function() refreshItems(true) end) end,
+        })
+    end)
+    task.spawn(function()
+        while alive() do
+            if UI.visible("BFG") then UI.later("bfg-items", function() refreshItems(false) end) end
+            task.wait(3)
+        end
     end)
     safe(function()
         ctl:Button({
@@ -13027,6 +13520,31 @@ do (function()
         })
     end)
 
+    safe(function()
+        lShape:Toggle({
+            Title = "Bentuk otomatis (sesuai gambar)",
+            Desc = "Selebar world, ujung kiri & kanan kosong. Matikan untuk tangga manual cara lama",
+            Value = Land.Picture,
+            Callback = function(on)
+                if Build.Running and on ~= Land.Picture then Build.stop("Dihentikan: bentuk Dirt Farm diganti") end
+                Land.Picture, Land.Cache = on, nil
+            end,
+        })
+    end)
+    addNumber(lShape, {
+        Title = "Kolom kosong di tiap ujung", Desc = "Untuk bentuk otomatis",
+        Min = 1, Max = 4, Step = 1, Default = Land.Margin,
+        Callback = function(v) Land.Margin, Land.Cache = math.floor(v), nil end,
+    })
+    safe(function()
+        lCtl:Toggle({
+            Title = "Cari seed otomatis",
+            Desc = "Kalau tidak ada seed & pohon: sisakan 10 block, pasang-pecah sampai dapat seed",
+            Value = Build.FindSeed,
+            Callback = function(on) Build.FindSeed = on end,
+        })
+    end)
+
     local function num(text, def)
         local v = tonumber(tostring(text or ""):match("%-?%d+"))
         return v or def
@@ -13140,8 +13658,9 @@ do (function()
                     local seed = Auto.seedOfBlock(Build.BlockId)
                     txt = table.concat({
                         "Status   : " .. (Build.Running and "JALAN" or "BERHENTI") .. " - " .. Build.Phase,
-                        (#rows > 0) and ("Bentuk   : %d baris (y %d-%d), x %d-%d, 1 kosong per baris, tangga kiri & kanan"):format(
-                            #rows, rows[1], rows[#rows], math.min(Land.X0, Land.X1), math.max(Land.X0, Land.X1))
+                        (#rows > 0) and ("Bentuk   : %d baris (y %d-%d), x %d-%d, %s"):format(
+                            #rows, rows[1], rows[#rows], math.min(Land.X0, Land.X1), math.max(Land.X0, Land.X1),
+                            Land.Picture and ("ujung kosong " .. Land.Margin .. " kolom") or "tangga kiri & kanan")
                             or "Bentuk   : tidak ada baris yang muat (Y atas terlalu bawah)",
                         ("Block    : %s | punya %d | butuh %d%s"):format(Build.BlockId and itemName(Build.BlockId) or "-",
                             have, info.need, (info.need > have) and (" (kurang " .. (info.need - have) .. ")") or " (cukup)"),
