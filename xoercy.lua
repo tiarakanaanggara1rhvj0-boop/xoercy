@@ -9056,6 +9056,7 @@ function Build.carveStep(P, list, live)
         route = { world = w, x0 = P.x0, x1 = P.x1, lastY = P.rows[P.K], pass = 1 }
         Build.Route = route
     end
+    local prevPass = route.dirPass
     local pass, firstPass
     for _, t in ipairs(list) do
         if not skipped(Build.Skip, t.idx, now) and (t.kind == "fill" or Build.carveLayer(t.x, t.y, P.W)) then
@@ -9067,6 +9068,18 @@ function Build.carveStep(P, list, live)
     pass = pass or firstPass
     if not pass then return "none" end
     route.pass = pass
+    if route.dirPass ~= pass then
+        -- baris baru: ambil dulu drop yang tertinggal di baris sebelumnya
+        if Land.Picture and prevPass and P.rows[prevPass] then
+            route.dirPass, route.dir = pass, nil
+            Build.pickLevel(P, prevPass, live)
+            return "work"
+        end
+        route.dirPass, route.dir = pass, nil
+    end
+    if not route.dir then -- mulai dari ujung yang paling dekat dengan karakter
+        route.dir = (s.x > (P.x0 + P.x1 + 1) / 2) and -1 or 1
+    end
     local pending, near = {}, {}
     for _, t in ipairs(list) do
         if (t.pass or 1) == pass and not skipped(Build.Skip, t.idx, now) then
@@ -9077,6 +9090,13 @@ function Build.carveStep(P, list, live)
     -- Selesaikan semua tile terjangkau di lintasan ini. Target jauh di awal
     -- daftar tidak lagi memaksa balik ke ujung baris sebelum bekerja di sini.
     local did = 0
+    if Land.Picture then
+        local d = route.dir
+        table.sort(near, function(a, b)
+            if a.x ~= b.x then return a.x * d < b.x * d end
+            return a.y < b.y
+        end)
+    end
     for _, t in ipairs(near) do
         if did >= 12 or not live() or not alive() or Refs.World ~= w then break end
         if Build.lavaStep(P, live) then return "work" end
@@ -9113,7 +9133,23 @@ function Build.carveStep(P, list, live)
     if not live() or not alive() or Refs.World ~= w then return "wait" end
     local cur = playerState() or s
     local dir = pending[1] and pending[1].dir or 1
+    local function ahead(t) return (t.x + 0.5 - cur.x) * route.dir >= -R end
+    if Land.Picture then
+        dir = route.dir
+        local any = false
+        for _, t in ipairs(pending) do
+            if ahead(t) then any = true; break end
+        end
+        if not any and pending[1] then -- sudah sampai ujung: baru balik arah
+            route.dir = -route.dir
+            dir = route.dir
+        end
+    end
     table.sort(pending, function(a, b)
+        if Land.Picture then
+            local fa, fb = ahead(a), ahead(b)
+            if fa ~= fb then return fa end
+        end
         local da = abs(a.x + 0.5 - cur.x) + 2 * abs(a.y + 0.5 - (cur.y - 0.475))
         local db = abs(b.x + 0.5 - cur.x) + 2 * abs(b.y + 0.5 - (cur.y - 0.475))
         if da ~= db then return da < db end
@@ -9207,7 +9243,7 @@ function Build.placeStep(P)
     -- pasang yang terjangkau, yang paling dekat dulu (maks 2 per langkah)
     local done = 0
     for _, t in ipairs(T) do
-        if done >= 2 then break end
+        if done >= Build.Burst then break end
         local cur = playerState()
         if not cur or not cur.grounded then break end
         if stateReaches(cur, t.x, t.y, R) and (onRow or under or entry[t.x]) then
@@ -9237,13 +9273,16 @@ function Build.placeStep(P)
             if placeBuild(t, cur) then
                 done += 1
                 if entry[t.x] then Build.Under[k] = nil end
-                if not waitAuto(State.PlaceMs) then return "wait" end
+                task.wait(0.03)
             elseif invCount(Build.BlockId) <= (Build.Reserve or 0) then
                 break
             end
         end
     end
-    if done > 0 then return "work" end
+    if done > 0 then
+        if not waitAuto(State.PlaceMs) then return "wait" end
+        return "work"
+    end
     if invCount(Build.BlockId) <= (Build.Reserve or 0) then return "none" end
 
     local RR = buildReach() - 0.35
@@ -9549,12 +9588,84 @@ end
 -- Bersihkan drop di dalam lahan PER BARIS (scan daftar drop game), seperti main manual:
 --   baris terdekat dulu, disusuri dari ujung ke ujung tanpa berhenti (terambil sambil lewat),
 --   lalu pindah ke baris sebelahnya. ids = nil (semua) atau { [id] = true }
+-- Auto drop: item sudah penuh -> respawn (keluar-masuk world), drop di dekat tempat muncul
+Build.Burst = 5       -- jumlah block sekali pasang
+Build.DropAt = 200    -- drop kalau block / seed sudah sebanyak ini (0 = mati)
+Build.KeepBlock = 100 -- block yang tetap disimpan kalau lahan masih perlu dipasang
+Build.KeepSeed = 10   -- seed yang tetap disimpan untuk ditanam
+
+function Build.nearSpot(d)
+    local p = Build.DropSpot
+    return p ~= nil and p.world == Guard.worldName() and abs(d.x - (p.x + 0.5)) <= 3 and abs(d.y - (p.y + 0.5)) <= 1.5
+end
+
+function Build.autoDrop(P, live, o)
+    if Build.DropAt <= 0 or os.clock() < (Build.DropOffUntil or 0) then return false end
+    local items = {}
+    local function check(id, keep)
+        if id and invCount(id) >= Build.DropAt then
+            items[#items + 1] = { id = id, n = invCount(id) - keep }
+        end
+    end
+    local need = Build.Info and Build.Info.need or 1
+    check(Build.BlockId, need > 0 and Build.KeepBlock or 0)
+    check(o.seed, Build.KeepSeed)
+    if #items == 0 then return false end
+    local home = Guard.worldName()
+    if home == "" then return false end
+    local _, hx, hy = Build.here()
+
+    Build.Phase, Build.Status = "Auto drop", "Respawn untuk drop"
+    releaseInput()
+    Pabrik.Traveling = true
+    goWorld(home, nil)
+    local t0 = os.clock()
+    while live() and os.clock() - t0 < 10 do
+        local s = playerState()
+        if s and not s.dead and s.grounded then break end
+        task.wait(0.2)
+    end
+    Pabrik.Traveling = false
+    if not live() or Guard.worldName() ~= home then
+        Build.DropOffUntil = os.clock() + 60
+        if Guard.worldName() ~= home then Build.stop("Gagal masuk lagi ke " .. home) end
+        return true
+    end
+
+    local spot = Build.DropSpot
+    if not spot or spot.world ~= home then
+        spot = nil
+        local _, sx, sy = Build.here()
+        for _, dx in ipairs({ 6, -6, 5, -5, 4, -4, 3, -3 }) do
+            if sx and live() and dx ~= Build.BadDx and walkTo(sx + dx, sy, 12, function() return not live() end) then
+                spot = { world = home, x = sx + dx, y = sy, dx = dx }
+                break
+            end
+        end
+        Build.DropSpot = spot
+    end
+    if not spot then
+        Build.DropOffUntil = os.clock() + 120
+        Build.Status = "Tidak ada tempat drop di dekat spawn, dicoba lagi nanti"
+        return true
+    end
+    local ok, why = dropTrip(items, live, function(t) Build.Status = t end, { world = "", x = spot.x, y = spot.y })
+    if not ok then -- tile penuh / tidak bisa: cari tempat lain nanti
+        Build.BadDx, Build.DropSpot = spot.dx, nil
+        Build.DropOffUntil = os.clock() + 60
+        warn("[Xoercy.net] Auto drop Dirt Farm: " .. tostring(why))
+    end
+    if live() and hx then walkTo(hx, hy, 45, function() return not live() end) end
+    return true
+end
+
 function Build.sweep(P, live, ids, maxSec)
     if not Drops.list then return 0 end
     local x0, x1 = P.x0, P.x1 + 1
     local y0, y1 = math.max(0, P.rows[1] - 1), P.rows[P.K] + 1
     return Move.fetchDrops(function() return live() and not Build.lavaTarget(P) end, 999, function(d)
         return d.x >= x0 and d.x < x1 and d.y >= y0 and d.y < y1 and (not ids or ids[d.id] == true)
+            and not Build.nearSpot(d)
     end, maxSec or 60)
 end
 
@@ -9586,6 +9697,7 @@ local function buildLoop(runId)
         end
         Build.ActivePlan = P
         if Build.lavaStep(P, live) then continue end
+        if Build.autoDrop(P, live, o) then continue end
         if Build.Surface == nil then Build.Surface = Build.findSurface(P) end
         local carve = Build.carveList(P)
         local info = landInfo(Build.BlockId, P, carve)
@@ -9895,27 +10007,50 @@ function Build.buildRow(P, k, live)
     for _, t in ipairs(missing) do
         if t.x ~= hole then todo[#todo + 1] = t end
     end
+    local _, startX = Build.here()
+    local pdir = (startX and startX > (P.x0 + P.x1) / 2) and -1 or 1
     while live() and #todo > 0 and invCount(Build.BlockId) > Build.Reserve do
         local s = Build.here()
         if not s then
             waitAuto(150)
         else
-            table.sort(todo, function(a, b) return abs(a.x + 0.5 - s.x) < abs(b.x + 0.5 - s.x) end)
+            table.sort(todo, function(a, b) return a.x * pdir < b.x * pdir end)
             local t = todo[1]
             if not stateReaches(s, t.x, t.y, buildReach() - 0.15) then
-                if not walkTo(t.x, y + 1, 20, function() return not live() end) then
+                -- maju beberapa tile sekaligus supaya 5 tile terjangkau dari satu tempat
+                local ahead = math.clamp(t.x + pdir * math.max(0, math.floor(buildReach() - 2)), P.x0, P.x1)
+                local stop = function() return not live() end
+                local ok = walkTo(ahead, y + 1, 20, stop)
+                local now = Build.here()
+                if not ok or not now or not stateReaches(now, t.x, t.y, buildReach() - 0.15) then
+                    ok = walkTo(t.x, y + 1, 20, stop) -- terlalu jauh: dekati tile-nya
+                end
+                local after = Build.here()
+                if not ok or not after or not stateReaches(after, t.x, t.y, buildReach() - 0.15) then
                     skipTile(Build.Skip, t.idx, 20)
                     table.remove(todo, 1)
                 end
             else
-                if fgIdAt(t.x, t.y) ~= 0 and not Build.open(t.x, t.y, live) then
-                    skipTile(Build.Skip, t.idx, 1800)
-                elseif placeBuild(t, s) then
-                    waitAuto(State.PlaceMs)
-                else
-                    skipTile(Build.Skip, t.idx, 20)
+                local placed, i = 0, 1
+                while i <= #todo and placed < Build.Burst and live() do
+                    local u = todo[i]
+                    local cur = Build.here()
+                    if not cur or invCount(Build.BlockId) <= Build.Reserve then break end
+                    if not stateReaches(cur, u.x, u.y, buildReach() - 0.15) then
+                        i += 1
+                    elseif fgIdAt(u.x, u.y) ~= 0 and not Build.open(u.x, u.y, live) then
+                        skipTile(Build.Skip, u.idx, 1800)
+                        table.remove(todo, i)
+                    elseif placeBuild(u, cur) then
+                        placed += 1
+                        table.remove(todo, i)
+                        task.wait(0.03)
+                    else
+                        skipTile(Build.Skip, u.idx, 20)
+                        table.remove(todo, i)
+                    end
                 end
-                table.remove(todo, 1)
+                if placed > 0 then waitAuto(State.PlaceMs) end
             end
         end
     end
@@ -9973,6 +10108,7 @@ function Build.pickLevel(P, k, live, ids)
     local y = P.rows[k] - 1
     Move.fetchDrops(live, 999, function(d)
         return math.floor(d.y) == y and d.x >= P.x0 and d.x < P.x1 + 1 and (not ids or ids[d.id] == true)
+            and not Build.nearSpot(d)
     end, 20)
 end
 
@@ -10005,12 +10141,14 @@ end
 -- Menunggu: ambil block / seed yang dijatuhkan di area farm
 function Build.watchDrops(P, live, ids)
     for _, d in ipairs(Drops.snapshot()) do
-        if ids[d.id] and d.x >= P.x0 - 2 and d.x < P.x1 + 3 then
+        if ids[d.id] and not Build.nearSpot(d) and d.x >= P.x0 - 2 and d.x < P.x1 + 3 then
             local dy = math.floor(d.y)
             for k = 1, P.K do
                 if P.rows[k] - 1 == dy then
                     if Build.goLevel(P, k, live) then
-                        Move.fetchDrops(live, 999, function(v) return ids[v.id] == true and math.floor(v.y) == dy end, 20)
+                        Move.fetchDrops(live, 999, function(v)
+                            return ids[v.id] == true and math.floor(v.y) == dy and not Build.nearSpot(v)
+                        end, 20)
                     end
                     return
                 end
@@ -10040,6 +10178,7 @@ function Build.pictureLoop(runId)
         end
         Build.ActivePlan = P
         if Build.lavaStep(P, live) then continue end
+        if Build.autoDrop(P, live, o) then continue end
         if Build.Surface == nil then Build.Surface = Build.findSurface(P) end
         local carve = Build.carveList(P)
         local info = landInfo(Build.BlockId, P, carve)
@@ -10165,6 +10304,7 @@ function Build.start()
     Build.Reserve = 0
     Build.Route, Build.ActivePlan, Build.NextPunchAt = nil, nil, nil
     Build.LavaCleared = 0
+    Build.DropOffUntil, Build.BadDx = 0, nil
     Land.Cache = nil
     Pabrik.BreakFailUntil = 0
     Build.Running = true
