@@ -10302,6 +10302,40 @@ function Build.spotFor(tx, ty, R, placing, maxY)
     return best
 end
 
+-- Jalan LANGSUNG ke tile di baris yang sama: tombol arah ditahan sampai tujuan,
+-- tidak berhenti di tiap koordinat. Lantai yang bolong / terhalang: pakai A* biasa.
+function Build.go(tx, ty, live)
+    local s = playerState()
+    if not s or s.dead then return false end
+    local sx, sy = floor(s.x), floor(s.y - 0.475)
+    local clear = s.grounded and sy == ty
+    if clear then
+        for x = math.min(sx, tx), math.max(sx, tx) do
+            if not openAt(x, ty) or (x ~= sx and not realSupport(x, ty)) then clear = false; break end
+        end
+    end
+    if clear then
+        Build.Status = ("Menuju (%d,%d)"):format(tx, ty)
+        local cx, t0 = tx + 0.5, os.clock()
+        local limit = 2 + abs(cx - s.x) * 0.4
+        AutoInput.active = true
+        while live() and os.clock() - t0 < limit do
+            local p = playerState()
+            if not p or p.dead then break end
+            if p.grounded and floor(p.y - 0.475) ~= ty then break end
+            if p.grounded and floor(p.x) == tx and abs(p.x - cx) <= 0.3 then
+                releaseInput()
+                return true
+            end
+            steerX(p, cx, 0.15)
+            if not frame() then break end
+        end
+        releaseInput()
+    end
+    if not live() then return false end
+    return walkTo(tx, ty, 30, function() return not live() end)
+end
+
 -- Pindah TEPAT 1 baris (2 tile) lewat ujung lahan, seperti pemain biasa:
 -- keluar dari ujung baris -> lompat -> masuk lagi ke baris atasnya.
 -- Tanpa infinite jump / terbang tinggi, jadi tidak ditarik balik (rollback) oleh server.
@@ -10316,12 +10350,11 @@ function Build.stepRow(P, up, tx, live)
     local sides = {}
     for _, c in ipairs({ { sx = P.x0 + m - 1, inx = P.x0 + m }, { sx = P.x1 - m + 1, inx = P.x1 - m } }) do
         if openAt(c.sx, sy) and openAt(c.sx, ny) and openAt(c.sx, up and sy - 1 or sy + 1) and openAt(c.inx, ny) then
-            c.cost = abs(s.x - c.sx - 0.5) + abs(tx - c.inx) * 0.5
+            c.cost = abs(s.x - c.sx - 0.5) -- selalu ujung yang PALING DEKAT dengan karakter
             sides[#sides + 1] = c
         end
     end
     table.sort(sides, function(a, b) return a.cost < b.cost end)
-    local cancel = function() return not live() end
 
     -- jarak dari tengah lorong saat tombol lompat ditekan (dicoba bergantian)
     local offsets = { 0.45, 0.3, 0.7 }
@@ -10335,15 +10368,14 @@ function Build.stepRow(P, up, tx, live)
         if not s.grounded or cy ~= sy then return false end -- jatuh ke baris lain: dihitung ulang
         -- block pijakan di ujung baris tujuan masih bolong: pasang dulu
         if not (solidAt(c.inx, ny + 1) or platformAt(c.inx, ny + 1)) then
-            if not up or not walkTo(c.inx, sy, 15, cancel) then return false end
+            if not up or not Build.go(c.inx, sy, live) then return false end
             s = playerState()
             if not s or not placeBuild({ x = c.inx, y = ny + 1, idx = (ny + 1) * P.W + c.inx }, s) then return false end
             if not waitAuto(math.max(State.PlaceMs, 300)) then return false end
         end
         -- ancang-ancang di tile ujung (kalau lorongnya berlantai, lompat dari lorong itu)
         local startX = realSupport(c.sx, sy) and c.sx or c.inx
-        if not walkTo(startX, sy, 20, cancel) then return false end
-        execWalk(startX, sy)
+        if not Build.go(startX, sy, live) then return false end
         releaseInput()
         if not frame() then return false end
 
@@ -10455,7 +10487,7 @@ function Build.tp(tx, ty, live)
         -- gagal naik: JANGAN dipaksa cari jalan lain (itu yang bikin turun lalu memutar)
         if not Build.lift(P, tx, ty, live) then return false end
     end
-    return walkTo(tx, ty, 30, function() return not live() end)
+    return Build.go(tx, ty, live)
 end
 
 function Build.move(tx, ty, live) return Build.tp(tx, ty, live) end
@@ -10787,7 +10819,7 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v7: naik per baris + scan ulang", 5)
+    notify("Bangun Dirt Farm", "Logika v8: naik per baris + jalan langsung", 5)
     while live() do
         task.wait()
         local P = Build.plan()
