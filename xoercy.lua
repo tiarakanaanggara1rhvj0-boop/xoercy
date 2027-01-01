@@ -1645,6 +1645,10 @@ Config.add("Bangun", Build, { "PutId", "PutPoint", "BlockId", "ThenPabrik", "Fin
 Build.AB = { X1 = -1, Y1 = -1, X2 = -1, Y2 = -1, World = "", Items = {}, Ms = 195,
     Status = "-", Broken = 0, Run = 0 }
 Config.add("Break", Build.AB, { "X1", "Y1", "X2", "Y2", "World", "Items", "Ms" })
+-- Clear World multi-tile: offset "dx,dy" dari karakter (dx positif = arah depan)
+Build.CW = { Tiles = { "1,0", "2,0", "1,1" }, Max = 3, Ms = 200, Gap = 0,
+    Dir = 1, Active = {}, Rejected = 0, Show = false }
+Config.add("ClearMulti", Build.CW, { "Tiles", "Max", "Ms", "Gap" })
 Config.add("Vending", Vend, { "Mode", "Point", "Items", "DropX", "DropY" })
 Config.add("Pabrik", Pabrik, {
     "SeedId", "WholeWorld", "Tiles", "BreakX", "BreakY",
@@ -10801,6 +10805,8 @@ function Build.clearStart()
         return notify("Clear World", err, 5)
     end
     Build.Clearing, Build.ActivePlan = true, nil
+    Build.CW.Rejected = 0
+    table.clear(Build.CW.Active)
     Build.ClearId = (Build.ClearId or 0) + 1
     local run, world = Build.ClearId, Refs.World
     local function live() return Build.Clearing and Build.ClearId == run and alive() and Refs.World == world end
@@ -10824,8 +10830,7 @@ function Build.clearStart()
                 local layer = fgIdAt(t.x, t.y) ~= 0 and "fg" or "bg"
                 if not Build.clearMatch(tileAt(layer, t.x, t.y), layer) then return end -- benar benar hancur
                 if not live() or not reaches(t.x, t.y) then return end
-                tryBreak(t.x, t.y, true, false, 0.2)
-                task.wait(math.max(200, Build.PunchMs or 200) / 1000)
+                Build.cwBurst(t, live, range(), skip, world)
             end
             fail(t, "tidak hancur setelah 40 pukulan")
         end
@@ -10879,6 +10884,7 @@ function Build.clearStart()
             local t = dir > 0 and first or last
 
             Build.Status = ("Baris y %d %s: tile (%d,%d)"):format(row, dir > 0 and "kiri -> kanan" or "kanan -> kiri", t.x, t.y)
+            Build.CW.Dir = dir
             if not position(t, dir) then
                 if live() then fail(t, "belum bisa dijangkau") end
                 continue
@@ -11432,6 +11438,203 @@ function Build.abLoop(run, world, grid)
     if A.Run == run and Build.Breaking then Build.abStop("World berubah, Auto Break berhenti") end
 end
 
+---------------------------------------------------------------------
+-- CLEAR WORLD MULTI-TILE + GRID 5x5 + PENANDA TILE
+---------------------------------------------------------------------
+function Build.cwMarked(dx, dy)
+    return table.find(Build.CW.Tiles, dx .. "," .. dy)
+end
+
+-- 1 putaran: tile target + tile bertanda di sekitar karakter, maksimal CW.Max
+function Build.cwBurst(t, live, R, skip, world)
+    local C, s = Build.CW, playerState()
+    if not s then return end
+    local t0, bx, by = os.clock(), floor(s.x), floor(s.y - 0.475)
+    local footRow = floor(s.y + 0.01)
+    local list, used = {}, {}
+    local function add(x, y)
+        if x < 0 or y < 0 or x >= world.w or y >= world.h then return end
+        local key = y * world.w + x
+        if used[key] or (skip[key] or 0) > os.clock() or not stateReaches(s, x, y, R) then return end
+        local layer = fgIdAt(x, y) ~= 0 and "fg" or "bg"
+        if not Build.clearMatch(tileAt(layer, x, y), layer) or not canWorkAt(x, y) then return end
+        local sp = world.spawn
+        if (sp and sp.X == x and sp.Y == y) or Build.stashed(x, y) then return end
+        local support = y == footRow and x >= floor(s.x - 0.3) and x <= floor(s.x + 0.2999)
+        if support and not fallAfterBreak(s, x, footRow) then return end -- bawahnya berbahaya
+        used[key] = true
+        list[#list + 1] = { x = x, y = y, key = key, support = support }
+    end
+    add(t.x, t.y)
+    for dy = -2, 2 do
+        for dx = -2, 2 do
+            if Build.cwMarked(dx, dy) then add(bx + dx * C.Dir, by + dy) end
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.support ~= b.support then return not a.support end
+        return abs(a.x - bx) + abs(a.y - by) < abs(b.x - bx) + abs(b.y - by)
+    end)
+    local n = math.min(#list, C.Max)
+    for i = 1, n do
+        if not live() then return end
+        local a = list[i]
+        C.Active[a.key] = os.clock() + math.max(0.25, C.Ms / 1000)
+        local _, why = tryBreak(a.x, a.y, true, false, nil, live)
+        if why == "punch-rejected" then C.Rejected = C.Rejected + 1 end
+        if i < n and C.Gap > 0 then task.wait(C.Gap / 1000) end
+    end
+    task.wait(math.max(0.03, C.Ms / 1000 - (os.clock() - t0)))
+end
+
+-- Panel grid 5x5 (bisa digeser)
+function Build.cwPanel()
+    if Build.cwGui then
+        Build.cwGui.Enabled = not Build.cwGui.Enabled
+        Build.CW.Show = Build.cwGui.Enabled
+        return
+    end
+    local C = Build.CW
+    local dark, text = Color3.fromRGB(16, 21, 34), Color3.fromRGB(232, 238, 249)
+    local gray = Color3.fromRGB(36, 45, 68)
+    local yellow, green = Color3.fromRGB(250, 204, 21), Color3.fromRGB(34, 197, 94)
+    local function make(class, parent, props)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do o[k] = v end
+        if class ~= "ScreenGui" and class ~= "UIScale" then
+            Instance.new("UICorner", o).CornerRadius = UDim.new(0, 8)
+        end
+        o.Parent = parent
+        return o
+    end
+    local gui = make("ScreenGui", Session.GuiParent(PlayerGui),
+        { Name = "XoercyGrid", ResetOnSpawn = false, DisplayOrder = 1000001 })
+    Build.cwGui, C.Show = gui, true
+    local frame = make("Frame", gui, { Position = UDim2.new(0, 16, 0, 60), Size = UDim2.fromOffset(216, 392),
+        BackgroundColor3 = dark, BackgroundTransparency = 0.05, Active = true })
+    local cam = workspace.CurrentCamera
+    if cam and cam.ViewportSize.Y < 460 then
+        make("UIScale", frame, { Scale = math.max(0.6, (cam.ViewportSize.Y - 70) / 392) })
+    end
+    local function button(x, y, w, h, label, click)
+        local b = make("TextButton", frame, { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+            BackgroundColor3 = gray, TextColor3 = text, Font = Enum.Font.GothamBold, TextSize = 13,
+            Text = label, AutoButtonColor = false, BorderSizePixel = 0 })
+        if click then b.MouseButton1Click:Connect(click) end
+        return b
+    end
+    local title = make("TextLabel", frame, { Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(160, 24),
+        BackgroundTransparency = 1, TextColor3 = text, Font = Enum.Font.GothamBold, TextSize = 13,
+        Text = "Clear Grid  (depan →)", TextXAlignment = Enum.TextXAlignment.Left, Active = true })
+    button(180, 8, 26, 24, "X", function() gui.Enabled, C.Show = false, false end)
+
+    local cells = {}
+    for dy = -2, 2 do
+        for dx = -2, 2 do
+            local me = dx == 0 and dy == 0
+            local b = button(10 + (dx + 2) * 40, 40 + (dy + 2) * 40, 36, 36, me and "☻" or "", not me and function()
+                local i = Build.cwMarked(dx, dy)
+                if i then table.remove(C.Tiles, i) else table.insert(C.Tiles, dx .. "," .. dy) end
+            end or nil)
+            if not me then cells[#cells + 1] = { b = b, dx = dx, dy = dy } end
+        end
+    end
+
+    local rows = {}
+    local function stepper(y, label, key, step, min, max, unit)
+        local mid = button(48, y, 120, 28, "")
+        button(10, y, 34, 28, "−", function() C[key] = math.max(min, C[key] - step) end)
+        button(172, y, 34, 28, "+", function() C[key] = math.min(max, C[key] + step) end)
+        rows[#rows + 1] = function() mid.Text = label .. " " .. C[key] .. unit end
+    end
+    stepper(244, "Tile", "Max", 1, 1, 5, "")
+    stepper(276, "Jeda", "Ms", 10, 100, 500, " ms")
+    stepper(308, "Antar", "Gap", 10, 0, 200, " ms")
+    local run = button(10, 344, 140, 38, "START", function()
+        if Build.Clearing then Build.Clearing = false else Build.clearStart() end
+    end)
+    button(154, 344, 52, 38, "Reset", function() table.clear(C.Tiles) end)
+
+    local dragAt, startPos
+    title.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragAt, startPos = i.Position, frame.Position
+        end
+    end)
+    table.insert(Connections, UserInputService.InputChanged:Connect(function(i)
+        if dragAt and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+            local d = i.Position - dragAt
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end))
+    table.insert(Connections, UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then dragAt = nil end
+    end))
+
+    -- warna sel realtime
+    table.insert(Connections, RunService.Heartbeat:Connect(function(dt)
+        if not gui.Enabled then return end
+        local s, w, now = playerState(), Refs.World, os.clock()
+        for _, c in ipairs(cells) do
+            local color = Build.cwMarked(c.dx, c.dy) and yellow or gray
+            if s and w and Build.Clearing then
+                local x, y = floor(s.x) + c.dx * C.Dir, floor(s.y - 0.475) + c.dy
+                if x >= 0 and x < w.w and (C.Active[y * w.w + x] or 0) > now then color = green end
+            end
+            c.b.BackgroundColor3 = c.b.BackgroundColor3:Lerp(color, math.min(1, dt * 20))
+        end
+        for _, refresh in ipairs(rows) do refresh() end
+        run.Text = Build.Clearing and ("STOP  |  ditolak " .. C.Rejected) or "START"
+        run.BackgroundColor3 = Build.Clearing and Color3.fromRGB(200, 60, 60) or Color3.fromRGB(46, 160, 90)
+    end))
+end
+
+-- Kotak di dunia game: kuning = bertanda, hijau = sedang dipukul
+table.insert(Connections, RunService.Heartbeat:Connect(function(dt)
+    local C, w = Build.CW, Refs.World
+    local ts, center, px, py
+    if alive() and w and (C.Show or Build.Clearing) then ts, center, px, py = Build.abView() end
+    if not ts then
+        if Build.cwOver then Build.cwOver.Enabled = false end
+        return
+    end
+    if not Build.cwOver then
+        local gui = Instance.new("ScreenGui")
+        gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "XoercyTiles", false, 4
+        Build.cwBoxes = {}
+        for i = 1, 25 do
+            local f = Instance.new("Frame")
+            f.BackgroundTransparency, f.BorderSizePixel, f.Visible = 0.75, 0, false
+            Instance.new("UICorner", f).CornerRadius = UDim.new(0, 6)
+            local line = Instance.new("UIStroke", f)
+            line.Thickness = 2
+            f.Parent = gui
+            Build.cwBoxes[i] = f
+        end
+        gui.Parent = Session.GuiParent(PlayerGui)
+        Build.cwOver = gui
+    end
+    Build.cwOver.Enabled = true
+    local i, now = 0, os.clock()
+    local bx, by = floor(px), floor(py)
+    for dy = -2, 2 do
+        for dx = -2, 2 do
+            i = i + 1
+            local f = Build.cwBoxes[i]
+            local x, y = bx + dx * C.Dir, by + dy
+            local busy = Build.Clearing and x >= 0 and x < w.w and (C.Active[y * w.w + x] or 0) > now
+            f.Visible = (busy or Build.cwMarked(dx, dy)) and true or false
+            if f.Visible then
+                local color = busy and Color3.fromRGB(34, 197, 94) or Color3.fromRGB(250, 204, 21)
+                f.BackgroundColor3 = f.BackgroundColor3:Lerp(color, math.min(1, dt * 20))
+                f.UIStroke.Color = f.BackgroundColor3
+                f.Position = UDim2.fromOffset(center.X + (x - px) * ts + 2, center.Y + (y - py) * ts + 2)
+                f.Size = UDim2.fromOffset(ts - 4, ts - 4)
+            end
+        end
+    end
+end))
+
 Auto.landInfo = landInfo
 Auto.landRows = landRows
 Auto.seedOfBlock = seedOfBlock
@@ -11902,9 +12105,11 @@ do (function()
     safe(function()
         local c = box(CTab, "Clear World", true)
         UI.ClearStatus = c:Paragraph({ Title = "Sisa block", Desc = "-" })
+        c:Button({ Title = "Buka / tutup Grid 5x5", Desc = "Pilih tile, jumlah, dan kecepatan",
+            Callback = function() Build.cwPanel() end })
         UI.ClearToggle = c:Toggle({
             Title = "Clear World",
-            Desc = "Per baris zig-zag: pukul bawah 1x di ujung, lalu pukul depan sampai ujung",
+            Desc = "Per baris zig-zag, memukul beberapa tile sesuai Grid",
             Value = false,
             Callback = function(on)
                 if on then Build.clearStart() else Build.Clearing = false end
@@ -12065,7 +12270,9 @@ Session.Cleanup = function()
     if Config.AutoSave then pcall(Config.save, false) end -- simpan sebelum ditutup
     Build.Running, Build.AirJump, Pabrik.Running = false, false, false
     Build.Clearing, Build.Putting, Build.Breaking, Build.abPick = false, false, false, nil
-    if Build.abGui then pcall(function() Build.abGui:Destroy() end) end
+    for _, key in ipairs({ "abGui", "cwGui", "cwOver" }) do
+        if Build[key] then pcall(function() Build[key]:Destroy() end) end
+    end
     State.Override = nil
     pcall(Auto.stopWalk)
     AutoInput.active = false
