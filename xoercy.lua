@@ -7884,15 +7884,6 @@ local function placeBuild(t, s)
         skipTile(Build.Skip, t.idx, 120)
         return false
     end
-    -- versi clean: kalau masih ada drop di tile ini, ambil dulu baru pasang
-    if Land.Picture and Build.FullUntil and Build.ActivePlan then
-        for _, d in ipairs(Drops.snapshot()) do
-            if inTile(t, d.x, d.y) and Build.wantDrop(Build.ActivePlan, d) then
-                skipTile(Build.Skip, t.idx, 1.5)
-                return false
-            end
-        end
-    end
     sendSetTile("fg", t.x, t.y, id)
     pcall(function() Refs.Inv:remove(id, 1) end)
     Build.Placed += 1
@@ -7949,6 +7940,7 @@ end
 -- Yang masih harus digali di tile ini: "fg" (tanah / batu / lava), "bg" (background tanah), nil = beres.
 -- Pohon & benda tidak padat dibiarkan.
 function Build.carveLayer(x, y, W)
+    if Build.stashed(x, y) then return nil end
     local fg = fgIdAt(x, y)
     if fg ~= 0 then
         local it = ItemDB[fg]
@@ -9867,6 +9859,7 @@ function Build.wantDrop(P, d, onlyY)
     local x, y = floor(d.x), floor(d.y)
     local w = Refs.World
     if not w or x < 0 or y < 0 or x >= w.w or y >= w.h then return false end -- seluruh world
+    if Build.stashed(x, y) then return false end
     if d.armed == false and d.id ~= 112 then return false end
     if onlyY and y ~= onlyY then return false end
     if not d.uid or d.display or (d.n or 0) <= 0 or solidAt(x, y) or Build.nearSpot(d) then return false end
@@ -10278,7 +10271,7 @@ function Build.buriedDrops(P)
         if d.uid and not d.display and (d.n or 0) > 0 and (d.armed ~= false or d.id == 112)
             and fgIdAt(x, y) == Build.BlockId and canBreak(Build.BlockId) and canWorkAt(x, y)
             and (d.id == 112 or (invCount(d.id) < 200 and Drops.room(d.id) ~= 0))
-            and (Build.BuryTry[d.uid] or 0) < 3 then
+            and (Build.BuryTry[d.uid] or 0) < 3 and not Build.stashed(x, y) then
             out[#out + 1] = d
         end
     end
@@ -10454,7 +10447,7 @@ function Build.smartLoop(runId)
     Build.BuryTry = {}
     Build.Sig, Build.SigAt, Build.RespawnTried = nil, os.clock(), {}
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v23: abaikan drop Winter Gift", 5)
+    notify("Bangun Dirt Farm", "Logika v24: clear world, simpan seed, name changer", 5)
     while live() do
         task.wait()
         local P = Build.plan()
@@ -10467,7 +10460,9 @@ function Build.smartLoop(runId)
         if Land.Picture and Build.recover(P, live) then continue end
         if Build.lavaStep(P, live) then continue end
         if Build.Surface == nil then Build.Surface = Build.findSurface(P) end
-        Build.doNow(P, seed, live)
+        -- seed penuh: simpan di tempat aman
+        if seed and invCount(seed) >= 200 and os.clock() >= (Build.StashOffUntil or 0)
+            and Build.stashSeed(P, seed, live) then continue end
 
         if job == "ambil" then
             Build.Phase = "Ambil drop"
@@ -10506,7 +10501,7 @@ function Build.smartLoop(runId)
             end
         end
         if carved then
-            carved, job = false, "ambil"
+            carved, job = false, (invCount(Build.BlockId) == 0) and "ambil" or "kerja"
             continue
         end
         -- belajar dari panen terakhir: 1 pohon menghasilkan berapa block
@@ -10524,7 +10519,7 @@ function Build.smartLoop(runId)
         Build.Reserve = (seed and k and seeds == 0 and growing == 0 and #ready == 0 and info.need > have)
             and Build.RESERVE or 0
         -- bersihkan dulu semua drop di world sebelum pasang / tanam
-        if #Build.pendingDrops(P) > 0 or #Build.buriedDrops(P) > 0 then
+        if (have == 0 or info.need == 0) and (#Build.pendingDrops(P) > 0 or #Build.buriedDrops(P) > 0) then
             job = "ambil"
             continue
         end
@@ -10576,7 +10571,7 @@ function Build.smartLoop(runId)
         elseif info.need > 0 and have <= 0 and seeds <= 0 then
             Build.Phase = "Menunggu dirt / seed"
             Build.respawn(live, "Dirt & seed habis, respawn ke pintu putih")
-            if live() then Build.waitSupply(Build.plan() or P, seed, live) end
+            if live() and not Build.takeStash(P, seed, live) then Build.waitSupply(Build.plan() or P, seed, live) end
             job, checked, retries = "ambil", false, 0
         elseif (info.need > 0 or #carve > 0) and retries < 6 then
             -- masih ada yang belum beres: scan ulang dari awal, jangan tanam dulu
@@ -10623,7 +10618,267 @@ function Build.smartLoop(runId)
     releaseInput()
 end
 
+-- SIMPAN SEED: taruh di luar lahan dekat pintu, tutup dirt, ambil lagi kalau dirt & seed habis
+function Build.stashed(x, y)
+    for i, e in ipairs(Build.Stash or {}) do
+        if e.x == x and e.y == y and e.world == Guard.worldName() then return i end
+    end
+end
+
+function Build.stashSpot(P)
+    local s, w = playerState(), Refs.World
+    if not s or not w then return nil end
+    local best, bd = nil, nil
+    local function consider(x, y, penalty)
+        if x >= 0 and x < w.w and Build.standable(x, y) and not Build.stashed(x, y) and fgIdAt(x, y - 1) == 0 then
+            local d = abs(x + 0.5 - s.x) + abs(y + 0.5 - s.y) * 3 + penalty
+            if not bd or d < bd then best, bd = { x = x, y = y }, d end
+        end
+    end
+    local sy = floor(s.y - 0.475)
+    for y = 1, w.h - 2 do
+        for _, x in ipairs({ P.x0 - 1, P.x0 - 2, P.x1 + 1, P.x1 + 2 }) do consider(x, y, 0) end
+    end
+    if not best then
+        for _, dx in ipairs({ 4, -4, 6, -6, 8, -8 }) do consider(floor(s.x) + dx, sy, abs(dx)) end
+    end
+    return best
+end
+
+function Build.stashSeed(P, seed, live)
+    local n = invCount(seed) - 60 -- sisakan 60 untuk ditanam
+    if n <= 0 or invCount(Build.BlockId) < 1 then return false end
+    Build.StashOffUntil = os.clock() + 120
+    Build.Phase = "Simpan seed"
+    if not Build.respawn(live, "Seed penuh, respawn untuk menyimpan") or not live() then return true end
+    local spot = Build.stashSpot(P)
+    if not spot or not walkTo(spot.x, spot.y, 45, function() return not live() end) then
+        notify("Dirt Farm", "Belum ada tempat aman untuk simpan seed", 5)
+        return true
+    end
+    local old = {}
+    for _, d in ipairs(Drops.snapshot()) do old[d.uid] = true end
+    Pabrik.Traveling = true -- jeda collect selama drop
+    local got = dropItems(seed, n, live)
+    waitAuto(1200)
+    local x, y = nil, nil
+    for _, d in ipairs(Drops.snapshot()) do
+        if d.id == seed and not old[d.uid] then x, y = floor(d.x), floor(d.y) break end
+    end
+    if x and got > 0 then
+        local function overlap()
+            local s = playerState()
+            return not s or overlapsPlayer(x, y, s)
+        end
+        if overlap() then
+            local side = Build.spotFor(x, y, buildReach() - 0.3, true)
+            if side then walkTo(side.x, side.y, 10, function() return not live() end) end
+        end
+        Build.Stash = Build.Stash or {}
+        table.insert(Build.Stash, { x = x, y = y, world = Guard.worldName() })
+        if not overlap() and fgIdAt(x, y) == 0 then
+            sendSetTile("fg", x, y, Build.BlockId)
+            pcall(function() Refs.Inv:remove(Build.BlockId, 1) end)
+            waitAuto(900)
+        end
+        notify("Dirt Farm", ("Simpan %d seed di (%d,%d)%s"):format(got, x, y,
+            fgIdAt(x, y) ~= 0 and ", sudah ditutup dirt" or ", BELUM tertutup"), 8)
+    else
+        notify("Dirt Farm", "Drop seed gagal, dicoba lagi nanti", 5)
+    end
+    Pabrik.Traveling = false
+    return true
+end
+
+function Build.takeStash(P, seed, live)
+    for i = #(Build.Stash or {}), 1, -1 do
+        local e = Build.Stash[i]
+        if e.world == Guard.worldName() and live() then
+            Build.Phase, Build.Status = "Ambil simpanan seed", ("Buka simpanan (%d,%d)"):format(e.x, e.y)
+            if Build.reach(e.x, e.y, punchReach() - 0.15, false, live)
+                and (fgIdAt(e.x, e.y) == 0 or Build.open(e.x, e.y, live)) then
+                table.remove(Build.Stash, i)
+                waitAuto(600)
+                local before = invCount(seed)
+                for _, d in ipairs(Drops.snapshot()) do
+                    if d.id == seed and floor(d.x) == e.x and floor(d.y) == e.y then
+                        if walkTo(e.x, e.y, 15, function() return not live() end) or playerState() then
+                            Move.visitDrop(d, function() return not live() end)
+                        end
+                        break
+                    end
+                end
+                waitAuto(600)
+                if invCount(seed) > before or invCount(seed) > 0 then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- CLEAR WORLD: hanya memecah dirt, rock, lava, cave. Satu tile satu per satu, dipastikan hancur
+function Build.clearMatch(id, layer)
+    if not id or id == 0 or not canBreak(id) then return false end
+    local it = ItemDB[id]
+    if not it or it.kind == "seed" then return false end
+    if layer == "fg" and Build.isLava(id) then return true end
+    local name = " " .. string.lower(itemName(id)) .. " "
+    if layer == "bg" then return name:find("cave") ~= nil end
+    return name:find(" dirt ") ~= nil or name:find(" rock ") ~= nil or name:find(" lava ") ~= nil
+        or name:find(" cave ") ~= nil
+end
+
+function Build.clearScan(skip)
+    local w, list = Refs.World, {}
+    if not w then return list end
+    local spawn = w.spawn
+    for y = 0, w.h - 1 do
+        for x = 0, w.w - 1 do
+            if (Build.clearMatch(fgIdAt(x, y), "fg") or (fgIdAt(x, y) == 0 and Build.clearMatch(tileAt("bg", x, y), "bg")))
+                and not (spawn and spawn.X == x and spawn.Y == y) and not Build.stashed(x, y) then
+                local key = y * w.w + x
+                if (skip[key] or 0) <= os.clock() then list[#list + 1] = { x = x, y = y, key = key } end
+            end
+        end
+    end
+    return list
+end
+
+function Build.clearStart()
+    if Build.Clearing then return end
+    if Build.Running then Build.stop() end
+    if not Refs.World then return notify("Clear World", "Tekan Hubungkan ke game dulu", 5) end
+    Build.Clearing, Build.ActivePlan = true, nil
+    Build.ClearId = (Build.ClearId or 0) + 1
+    local run, world = Build.ClearId, Refs.World
+    local function live() return Build.Clearing and Build.ClearId == run and alive() and Refs.World == world end
+    task.spawn(function()
+        local skip, fails, dir = {}, {}, 1
+        local function fail(t, why)
+            fails[t.key] = (fails[t.key] or 0) + 1
+            skip[t.key] = os.clock() + (fails[t.key] >= 3 and 1e9 or 5)
+            Build.Status = ("(%d,%d) %s"):format(t.x, t.y, why)
+        end
+        local function range() return math.min(3, punchReach()) - 0.08 end
+        local function clearTile(t)
+            if not canWorkAt(t.x, t.y) then return fail(t, "tidak boleh dipecah") end
+            for _ = 1, 40 do
+                local layer = fgIdAt(t.x, t.y) ~= 0 and "fg" or "bg"
+                if not Build.clearMatch(tileAt(layer, t.x, t.y), layer) then return end -- benar benar hancur
+                local s = playerState()
+                if not live() or not s or not stateReaches(s, t.x, t.y, range()) then return end
+                tryBreak(t.x, t.y, true, false, 0.2)
+                task.wait(math.max(200, Build.PunchMs or 200) / 1000)
+            end
+            fail(t, "tidak hancur setelah 40 pukulan")
+        end
+        while live() do
+            task.wait()
+            AutoInput.active = true
+            local list = Build.clearScan(skip)
+            Build.Phase = ("Clear World: sisa %d block"):format(#list)
+            if UI.ClearStatus then pcall(function() UI.ClearStatus:SetDesc(Build.Phase) end) end
+            if #list == 0 then
+                local waiting = false
+                for _, untilAt in pairs(skip) do
+                    if untilAt > os.clock() and untilAt < os.clock() + 100 then waiting = true end
+                end
+                if not waiting then break end
+                task.wait(0.5)
+                continue
+            end
+            local s = playerState()
+            if not s or s.dead or not s.grounded then task.wait(0.1) continue end
+            local near, feet = {}, floor(s.y - 0.475)
+            for _, t in ipairs(list) do
+                if stateReaches(s, t.x, t.y, range()) then near[#near + 1] = t end
+            end
+            if #near > 0 then
+                -- satu arah; pijakan sendiri dipecah paling akhir
+                table.sort(near, function(a, b)
+                    local af, bf = a.y == feet + 1 and a.x == floor(s.x), b.y == feet + 1 and b.x == floor(s.x)
+                    if af ~= bf then return bf end
+                    if a.x ~= b.x then return a.x * dir < b.x * dir end
+                    return a.y < b.y
+                end)
+                for _, t in ipairs(near) do
+                    if not live() then break end
+                    Build.Status = ("Pecah (%d,%d)"):format(t.x, t.y)
+                    clearTile(t)
+                end
+            else
+                -- lapisan paling atas dulu, terus searah; di ujung baru balik
+                local top = list[1].y
+                local function pick(d)
+                    local best, bd = nil, nil
+                    for _, t in ipairs(list) do
+                        local dx = (t.x + 0.5 - s.x) * d
+                        if t.y <= top + 2 and dx >= -2 and (not bd or dx < bd) then best, bd = t, dx end
+                    end
+                    return best
+                end
+                local t = pick(dir)
+                if not t then
+                    dir = -dir
+                    t = pick(dir) or list[1]
+                end
+                local spot = Build.spotFor(t.x, t.y, range() - 0.1, false)
+                Build.Status = ("Menuju (%d,%d)"):format(t.x, t.y)
+                if not spot or not walkTo(spot.x, spot.y, 20, function() return not live() end) then
+                    fail(t, "belum bisa dijangkau")
+                else
+                    local c = playerState()
+                    if c and not stateReaches(c, t.x, t.y, range()) then fail(t, "masih di luar jangkauan") end
+                end
+            end
+        end
+        if live() then
+            local left = #Build.clearScan({})
+            notify("Clear World", left == 0 and "Selesai, world bersih" or ("Selesai, %d block tidak terjangkau"):format(left), 10)
+        end
+        if Build.ClearId == run then Build.Clearing = false end
+        releaseInput()
+        autoEnd()
+    end)
+end
+
+-- NAME CHANGER: hanya tampilan di layar sendiri
+function Build.nameApply(on)
+    Build.NameSaved = Build.NameSaved or {}
+    for label, old in pairs(Build.NameSaved) do
+        pcall(function() label.Text = old end)
+    end
+    table.clear(Build.NameSaved)
+    Build.NameRun = (Build.NameRun or 0) + 1
+    if not on or (Build.NewName or "") == "" then return end
+    local run = Build.NameRun
+    local olds = (Build.OldName or "") ~= "" and { Build.OldName } or { LocalPlayer.DisplayName, LocalPlayer.Name }
+    task.spawn(function()
+        local written = {}
+        while Build.NameRun == run and alive() do
+            for _, root in ipairs({ workspace, PlayerGui }) do
+                for _, o in ipairs(root:GetDescendants()) do
+                    if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.Text ~= written[o] then
+                        local text = o.Text
+                        for _, old in ipairs(olds) do
+                            local i, j = string.find(string.lower(text), string.lower(old), 1, true)
+                            if i then
+                                Build.NameSaved[o] = text
+                                written[o] = text:sub(1, i - 1) .. Build.NewName .. text:sub(j + 1)
+                                o.Text = written[o]
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+            task.wait(1)
+        end
+    end)
+end
+
 function Build.start()
+    Build.Clearing = false
     if Build.Running then return end
     local err
     if not Build.BlockId then -- belum dipilih: pakai Dirt dari tas
@@ -11077,17 +11332,39 @@ do (function()
 
 
 
+    safe(function()
+        local c = box(LTab, "Clear World", true)
+        UI.ClearStatus = c:Paragraph({ Title = "Sisa block", Desc = "-" })
+        c:Toggle({
+            Title = "Clear World",
+            Desc = "Pecah dirt, rock, lava, cave di seluruh world",
+            Value = false,
+            Callback = function(on)
+                if on then Build.clearStart() else Build.Clearing = false end
+            end,
+        })
+        local n = box(LTab, "Name Changer (visual)", true)
+        n:Input({ Title = "Nama asli di game", Desc = "Kosong = nama akun Roblox", Value = "", Placeholder = "Xorcys",
+            Callback = function(t) Build.OldName = t end })
+        n:Input({ Title = "Nama / title baru", Value = "", Placeholder = "[OWNER] Xorcys",
+            Callback = function(t) Build.NewName = t end })
+        n:Toggle({ Title = "Pakai nama baru", Desc = "Hanya terlihat di layar kamu", Value = false,
+            Callback = function(on) Build.nameApply(on) end })
+    end)
+
     pcall(function() LTab:Select() end)
 
     -- Panel kecil di layar: timer + kegiatan sekarang, plus notifikasi tiap ganti kegiatan
     task.spawn(function()
         local gui, label, run, startAt, elapsed, last, lastAt = nil, nil, nil, 0, 0, nil, 0
         while alive() do
-            if Build.Running and run ~= Build.RunId then
-                run, startAt, last = Build.RunId, os.clock(), nil
+            local active = Build.Running or Build.Clearing
+            local id = Build.Running and ("f" .. tostring(Build.RunId)) or ("c" .. tostring(Build.ClearId))
+            if active and run ~= id then
+                run, startAt, last = id, os.clock(), nil
             end
             if run then
-                if Build.Running then elapsed = math.floor(os.clock() - startAt) end
+                if active then elapsed = math.floor(os.clock() - startAt) end
                 if not gui then
                     pcall(function()
                         gui = Instance.new("ScreenGui")
@@ -11104,11 +11381,11 @@ do (function()
                     end)
                 end
                 if label then
-                    label.Text = ("%s  %02d:%02d:%02d\n%s\n%s"):format(Build.Running and "JALAN" or "BERHENTI",
+                    label.Text = ("%s  %02d:%02d:%02d\n%s\n%s"):format(active and "JALAN" or "BERHENTI",
                         elapsed // 3600, elapsed // 60 % 60, elapsed % 60, tostring(Build.Phase), tostring(Build.Status))
                 end
                 local kind = tostring(Build.Phase):match("^[^:%(%d]+")
-                if Build.Running and kind and kind ~= last and os.clock() - lastAt >= 3 then
+                if active and kind and kind ~= last and os.clock() - lastAt >= 3 then
                     last, lastAt = kind, os.clock()
                     notify("Sedang: " .. kind, tostring(Build.Phase), 3)
                 end
