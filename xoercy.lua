@@ -10356,8 +10356,10 @@ function Build.stepRow(P, up, tx, live)
     end
     table.sort(sides, function(a, b) return a.cost < b.cost end)
 
-    -- jarak dari tengah lorong saat tombol lompat ditekan (dicoba bergantian)
-    local offsets = { 0.45, 0.3, 0.7 }
+    -- seberapa tinggi di atas lantai tujuan tombol lompat dilepas (dicoba bergantian,
+    -- yang berhasil diingat dan dipakai duluan di baris berikutnya)
+    local cuts = { 0.4, 0.2, 0.65 }
+    if Build.JumpCut then table.insert(cuts, 1, Build.JumpCut) end
     for attempt = 1, 6 do
         local c = sides[(attempt > 3 and #sides > 1) and 2 or 1]
         if not c or not live() then break end
@@ -10377,44 +10379,56 @@ function Build.stepRow(P, up, tx, live)
         local startX = realSupport(c.sx, sy) and c.sx or c.inx
         if not Build.go(startX, sy, live) then return false end
         releaseInput()
-        if not frame() then return false end
+        if not waitAuto(120) then return false end -- berhenti dulu supaya tidak meluncur
 
-        Build.Status = (up and "Naik 1 baris (y %d)" or "Turun 1 baris (y %d)"):format(ny + 1)
+        Build.Status = (up and "Naik 1 baris (y %d), percobaan %d" or "Turun 1 baris (y %d), percobaan %d"):format(ny + 1, attempt)
         local top = ny + 1 -- tinggi kaki di tujuan
-        local offset = offsets[(attempt - 1) % #offsets + 1]
-        local t0, jumpAt, jumps, clear = os.clock(), 0, 0, false
+        local cut = cuts[(attempt - 1) % #cuts + 1]
+        local left = c.sx < c.inx
+        local t0, jumpAt, jumped, entering = os.clock(), nil, false, false
+        hookJammer()
+        AutoInput.active = true
         while live() and os.clock() - t0 < 3.5 do
             local p = playerState()
             if not p or p.dead then break end
             local nx, py = floor(p.x), floor(p.y - 0.475)
-            if p.grounded and py == ny then releaseInput(); return true end
-            if p.grounded and os.clock() - t0 > 0.4 and os.clock() - jumpAt > 0.3
-                and (py ~= sy or jumps > 0) then break end -- mendarat di tempat yang salah
-            local now = os.clock()
-            local dist = abs(p.x - (c.sx + 0.5))
+            local inRows = left and nx >= c.inx or (not left and nx <= c.inx)
+            if p.grounded and py == ny and inRows then releaseInput(); break end
+            if p.grounded and os.clock() - t0 > 0.3 and (py ~= sy or (jumped and os.clock() - jumpAt > 0.35)) then break end
+            -- badan sudah SEPENUHNYA keluar dari ujung baris? (kepala tidak akan kepentok)
+            local out
+            if left then out = p.x + 0.3 <= c.inx - 0.01 else out = p.x - 0.3 >= c.inx + 1.01 end
             if up then
-                if p.y <= top - 0.03 then clear = true end
-                -- di bawah lantai tujuan: tetap di lorong; sudah di atasnya: geser masuk
-                steerX(p, clear and (c.inx + 0.5) or (c.sx + 0.5), 0.08)
-                if AutoInput.jump then
-                    if clear or now - jumpAt > 0.35 or (now - jumpAt > 0.1 and (p.vy or 0) > 0) then
+                if jumped and not entering then
+                    -- masuk hanya kalau kaki sudah melewati lantai tujuan
+                    entering = p.y <= top + 0.02
+                end
+                -- gagal naik (sudah jatuh jauh di bawah tujuan): balik ke lorong asal
+                local missed = jumped and (p.vy or 0) > 0 and p.y > top + 0.35
+                steerX(p, (entering or missed) and (c.inx + 0.5) or (c.sx + 0.5), 0.08)
+                if not jumped and out then
+                    -- satu lompatan saja, tepat saat lepas dari ujung (seperti lompatan sayap)
+                    Build.AirJump = true
+                    AutoInput.jump, jumped, jumpAt = true, true, os.clock()
+                elseif jumped then
+                    local held = os.clock() - jumpAt
+                    if held > 0.12 then Build.AirJump = false end -- tidak ada lompatan ke-2
+                    -- TAHAN tombol sampai cukup tinggi, baru dilepas
+                    if AutoInput.jump and (p.y <= top - cut or (held > 0.15 and (p.vy or 0) >= 0) or held > 0.7) then
                         AutoInput.jump = false
                     end
-                elseif not clear and ((jumps == 0 and dist <= offset)
-                    -- 1x lompatan kedua (sayap) kalau lompatan pertama belum cukup tinggi
-                    or (jumps == 1 and dist < 0.45 and not p.grounded and (p.vy or 0) >= 0)) then
-                    AutoInput.active, AutoInput.jump = true, true
-                    jumps += 1
-                    jumpAt = now
                 end
             else
-                -- turun: keluar ke lorong lalu tekan arah masuk selagi jatuh
-                if dist < 0.35 then clear = true end
-                steerX(p, clear and (c.inx + 0.5) or (c.sx + 0.5), 0.08)
+                -- turun: keluar ke lorong, baru tekan arah masuk setelah lewat bawah baris asal
+                if p.y > sy + 1.4 then entering = true end
+                steerX(p, entering and (c.inx + 0.5) or (c.sx + 0.5), 0.08)
                 if p.y > top + 1.5 then break end -- terlewat, ulangi dari baris bawah
             end
             if not frame() then break end
         end
+        Build.AirJump = false
+        local landed = playerState()
+        if up and landed and landed.grounded and floor(landed.y - 0.475) == ny then Build.JumpCut = cut end
         releaseInput()
         -- tunggu mendarat sebelum percobaan berikutnya
         local untilAt = os.clock() + 2.5
@@ -10819,7 +10833,7 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v8: naik per baris + jalan langsung", 5)
+    notify("Bangun Dirt Farm", "Logika v9: lompat dari ujung diperbaiki", 5)
     while live() do
         task.wait()
         local P = Build.plan()
