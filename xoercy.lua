@@ -585,6 +585,10 @@ local Build = {
     Running = false,
     BlockId = nil,
     UseBlock = true,     -- boleh taruh block pijakan kalau baris pertama tidak terjangkau
+    PLATFORM_ID = 102,   -- Wooden Platform: tembus dari bawah, dipijak dari atas
+    PutId = nil,         -- item Auto Put
+    PutPoint = {},       -- titik ambil stok { x, y, world }
+    Putting = false,
     Produce = true,      -- block kurang -> produksi dulu (tanam & panen) sampai cukup
     ThenPabrik = false,  -- selesai -> langsung jalankan Pabrik
     Placed = 0,
@@ -1636,7 +1640,7 @@ Farmer.PlantMs = math.max(Farmer.PlantMs, 140)
 Config.add("Misc", Misc, { "Speed" })
 Config.add("Chat", Spam, { "Texts", "IntervalSec" })
 Config.add("Lahan", Land, { "X0", "X1", "Y0", "Picture", "Margin" })
-Config.add("Bangun", Build, { "BlockId", "ThenPabrik", "FindSeed", "BreakX", "BreakY", "Tiles" })
+Config.add("Bangun", Build, { "PutId", "PutPoint", "BlockId", "ThenPabrik", "FindSeed", "BreakX", "BreakY", "Tiles" })
 Config.add("Vending", Vend, { "Mode", "Point", "Items", "DropX", "DropY" })
 Config.add("Pabrik", Pabrik, {
     "SeedId", "WholeWorld", "Tiles", "BreakX", "BreakY",
@@ -2145,6 +2149,28 @@ local function doInvRefresh(force)
             ok = ok and pok
         end
         lastSeedSig = ok and ssig or nil
+    end
+    -- item Auto Put (apa saja yang bisa dipasang di depan, bukan seed / background)
+    local pids, hasSaved = {}, false
+    for _, id in ipairs(ids) do
+        local it = ItemDB[id]
+        if it and it.kind ~= "seed" and not it.background then
+            pids[#pids + 1] = id
+            if id == Build.PutId then hasSaved = true end
+        end
+    end
+    -- pilihan tetap ada walau stoknya sedang habis
+    if Build.PutId and not hasSaved and ItemDB[Build.PutId] then pids[#pids + 1] = Build.PutId end
+    local psig = table.concat(pids, ",")
+    if force or psig ~= UI.LastPutSig then
+        local labels = {}
+        for _, id in ipairs(pids) do
+            labels[#labels + 1] = string.format("%s [%d]", itemName(id), id)
+        end
+        if #labels == 0 then labels = { "(tidak ada item di inventori)" } end
+        local ok = UI.ddRefresh(UI.PutDropdown, labels)
+        if ok then ok = selectSaved(UI.PutDropdown, labels, Build.PutId) end
+        UI.LastPutSig = ok and psig or nil
     end
     -- block padat untuk pijakan
     local bids = {}
@@ -3780,7 +3806,7 @@ local Reach = nil            -- daftar tile yang bisa dijangkau (cache)
 
 local function autoOn()
     return (Clear.Running or Farmer.Running or Splice.Roaming or Pabrik.Running or Build.Running or Move.Homing
-        or Vend.Running or Move.WorkCollect) and alive()
+        or Vend.Running or Move.WorkCollect or Build.Clearing or Build.Putting) and alive()
 end
 
 local function setMoveStatus(text)
@@ -3862,6 +3888,7 @@ local function solidAt(x, y)
     if y < 0 then return false end
     local it = fgItemAt(x, y)
     if not it then return false end
+    if fgIdAt(x, y) == Build.PLATFORM_ID then return false end
     if it.combiner then
         local ok, shut = pcall(w.combinerShut, x, y)
         return (not ok) or (shut and true or false)
@@ -3890,7 +3917,7 @@ end
 
 local function platformAt(x, y)
     local it = fgItemAt(x, y)
-    return it ~= nil and it.platform and true or false
+    return it ~= nil and (it.platform or fgIdAt(x, y) == Build.PLATFORM_ID) and true or false
 end
 
 local function openAt(x, y)
@@ -5134,7 +5161,7 @@ end
 
 local function autoEnd()
     if Clear.Running or Farmer.Running or Splice.Roaming or Pabrik.Running or Build.Running or Move.Homing
-        or Vend.Running or Move.WorkCollect then
+        or Vend.Running or Move.WorkCollect or Build.Clearing or Build.Putting then
         return
     end
     AutoInput.active = false
@@ -7878,7 +7905,7 @@ local function overlapsPlayer(x, y, s)
 end
 
 local function placeBuild(t, s)
-    local id = Build.BlockId
+    local id = Build.Putting and Build.PutId or Build.BlockId
     if invCount(id) <= (Build.Reserve or 0) or overlapsPlayer(t.x, t.y, s) then return false end
     if not placeOk(t.x, t.y) then
         skipTile(Build.Skip, t.idx, 120)
@@ -10744,40 +10771,87 @@ function Build.clearScan(skip)
     return list
 end
 
+-- Arah sapu satu baris: mulai dari ujung yang paling dekat, lalu dipegang sampai baris habis.
+-- Hasilnya zig-zag: kiri -> kanan, turun, kanan -> kiri, turun, dst.
+function Build.snakeDir(state, row, minX, maxX, s)
+    if state.row ~= row then
+        state.row = row
+        state.dir = (abs(s.x - (minX + 0.5)) <= abs(s.x - (maxX + 0.5))) and 1 or -1
+    end
+    return state.dir
+end
+
 function Build.clearStart()
     if Build.Clearing then return end
     if Build.Running then Build.stop() end
-    if not Refs.World then return notify("Clear World", "Tekan Hubungkan ke game dulu", 5) end
+    if Build.Putting then Build.putStop("Dihentikan karena Clear World dimulai") end
+    local err
+    if not Refs.World then
+        err = "Tekan Hubungkan ke game dulu"
+    elseif not OrigIsDown and not AutoInput.bindMenu() then
+        err = AutoInput.Error or "Kontrol gerak game belum terhubung"
+    end
+    if err then
+        if UI.ClearToggle then UI.exec(function() UI.ClearToggle:Set(false) end) end
+        return notify("Clear World", err, 5)
+    end
     Build.Clearing, Build.ActivePlan = true, nil
     Build.ClearId = (Build.ClearId or 0) + 1
     local run, world = Build.ClearId, Refs.World
     local function live() return Build.Clearing and Build.ClearId == run and alive() and Refs.World == world end
+    local function cancel() return not live() end
+    autoBegin()
     task.spawn(function()
-        local skip, fails, dir = {}, {}, 1
+        local skip, fails, sweep = {}, {}, {}
         local function fail(t, why)
             fails[t.key] = (fails[t.key] or 0) + 1
             skip[t.key] = os.clock() + (fails[t.key] >= 3 and 1e9 or 5)
             Build.Status = ("(%d,%d) %s"):format(t.x, t.y, why)
         end
         local function range() return math.min(3, punchReach()) - 0.08 end
+        local function reaches(x, y)
+            local s = playerState()
+            return s ~= nil and stateReaches(s, x, y, range())
+        end
         local function clearTile(t)
             if not canWorkAt(t.x, t.y) then return fail(t, "tidak boleh dipecah") end
             for _ = 1, 40 do
                 local layer = fgIdAt(t.x, t.y) ~= 0 and "fg" or "bg"
                 if not Build.clearMatch(tileAt(layer, t.x, t.y), layer) then return end -- benar benar hancur
-                local s = playerState()
-                if not live() or not s or not stateReaches(s, t.x, t.y, range()) then return end
+                if not live() or not reaches(t.x, t.y) then return end
                 tryBreak(t.x, t.y, true, false, 0.2)
                 task.wait(math.max(200, Build.PunchMs or 200) / 1000)
             end
             fail(t, "tidak hancur setelah 40 pukulan")
         end
+        local function standingAt(x, y)
+            local s = playerState()
+            return s ~= nil and s.grounded and floor(s.x) == x and floor(s.y - 0.475) == y
+        end
+        local function walk(x, y)
+            return standingAt(x, y) or walkTo(x, y, 20, cancel)
+        end
+        -- Posisi rapi untuk memukul t:
+        --   1) di baris yang sama, tepat di belakang (pukul yang di depan)
+        --   2) di atas tile itu (awal baris: pukul 1x ke bawah, lalu turun)
+        --   3) cadangan: tempat mana saja yang menjangkau
+        local function position(t, dir)
+            local back = t.x - dir
+            if Build.standable(back, t.y) and walk(back, t.y) and reaches(t.x, t.y) then return true end
+            if live() and Build.standable(t.x, t.y - 1) and walk(t.x, t.y - 1) and reaches(t.x, t.y) then return true end
+            if not live() then return false end
+            if reaches(t.x, t.y) then return true end
+            local spot = Build.spotFor(t.x, t.y, range() - 0.1, false)
+            return spot ~= nil and walk(spot.x, spot.y) and reaches(t.x, t.y)
+        end
+
         while live() do
             task.wait()
             AutoInput.active = true
+            -- selalu scan ulang: kalau dihentikan lalu dinyalakan lagi, lanjut dari sisa yang ada
             local list = Build.clearScan(skip)
             Build.Phase = ("Clear World: sisa %d block"):format(#list)
-            if UI.ClearStatus then pcall(function() UI.ClearStatus:SetDesc(Build.Phase) end) end
+            if UI.ClearStatus then pcall(function() UI.ClearStatus:SetDesc(Build.Phase .. "\n" .. tostring(Build.Status)) end) end
             if #list == 0 then
                 local waiting = false
                 for _, untilAt in pairs(skip) do
@@ -10789,96 +10863,244 @@ function Build.clearStart()
             end
             local s = playerState()
             if not s or s.dead or not s.grounded then task.wait(0.1) continue end
-            local near, feet = {}, floor(s.y - 0.475)
+
+            -- baris paling atas yang masih ada block (list sudah urut y lalu x)
+            local row, first, last = list[1].y, list[1], list[1]
             for _, t in ipairs(list) do
-                if stateReaches(s, t.x, t.y, range()) then near[#near + 1] = t end
+                if t.y ~= row then break end
+                last = t
             end
-            if #near > 0 then
-                -- satu arah; pijakan sendiri dipecah paling akhir
-                table.sort(near, function(a, b)
-                    local af, bf = a.y == feet + 1 and a.x == floor(s.x), b.y == feet + 1 and b.x == floor(s.x)
-                    if af ~= bf then return bf end
-                    if a.x ~= b.x then return a.x * dir < b.x * dir end
-                    return a.y < b.y
-                end)
-                for _, t in ipairs(near) do
-                    if not live() then break end
-                    Build.Status = ("Pecah (%d,%d)"):format(t.x, t.y)
-                    clearTile(t)
-                end
-            else
-                -- lapisan paling atas dulu, terus searah; di ujung baru balik
-                local top = list[1].y
-                local function pick(d)
-                    local best, bd = nil, nil
-                    for _, t in ipairs(list) do
-                        local dx = (t.x + 0.5 - s.x) * d
-                        if t.y <= top + 2 and dx >= -2 and (not bd or dx < bd) then best, bd = t, dx end
-                    end
-                    return best
-                end
-                local t = pick(dir)
-                if not t then
-                    dir = -dir
-                    t = pick(dir) or list[1]
-                end
-                local spot = Build.spotFor(t.x, t.y, range() - 0.1, false)
-                Build.Status = ("Menuju (%d,%d)"):format(t.x, t.y)
-                if not spot or not walkTo(spot.x, spot.y, 20, function() return not live() end) then
-                    fail(t, "belum bisa dijangkau")
-                else
-                    local c = playerState()
-                    if c and not stateReaches(c, t.x, t.y, range()) then fail(t, "masih di luar jangkauan") end
-                end
+            local dir = Build.snakeDir(sweep, row, first.x, last.x, s)
+            local t = dir > 0 and first or last
+
+            Build.Status = ("Baris y %d %s: tile (%d,%d)"):format(row, dir > 0 and "kiri -> kanan" or "kanan -> kiri", t.x, t.y)
+            if not position(t, dir) then
+                if live() then fail(t, "belum bisa dijangkau") end
+                continue
             end
+            -- lava tepat di bawah tile ini dipecah dulu supaya tidak jatuh ke lava
+            local below = t.y + 1
+            if below < world.h and Build.isLava(fgIdAt(t.x, below)) and reaches(t.x, below) then
+                local key = below * world.w + t.x
+                if (skip[key] or 0) <= os.clock() then clearTile({ x = t.x, y = below, key = key }) end
+            end
+            clearTile(t)
         end
         if live() then
             local left = #Build.clearScan({})
             notify("Clear World", left == 0 and "Selesai, world bersih" or ("Selesai, %d block tidak terjangkau"):format(left), 10)
         end
-        if Build.ClearId == run then Build.Clearing = false end
-        releaseInput()
-        autoEnd()
+        if Build.ClearId == run then
+            Build.Clearing = false
+            releaseInput()
+            autoEnd()
+            if UI.ClearToggle then UI.exec(function() UI.ClearToggle:Set(false) end) end
+        end
     end)
 end
 
--- NAME CHANGER: hanya tampilan di layar sendiri
-function Build.nameApply(on)
-    Build.NameSaved = Build.NameSaved or {}
-    for label, old in pairs(Build.NameSaved) do
-        pcall(function() label.Text = old end)
+---------------------------------------------------------------------
+-- AUTO PUT: isi baris berbentuk Dirt Farm dengan item pilihan dari tas
+---------------------------------------------------------------------
+function Build.putStop(reason)
+    if not Build.Putting then return end
+    Build.Putting, Build.AirJump = false, false
+    releaseInput()
+    autoEnd()
+    Build.Phase = reason or "Auto Put dihentikan"
+    if UI.PutStatus then pcall(function() UI.PutStatus:SetDesc(Build.Phase) end) end
+    if UI.PutToggle then UI.exec(function() UI.PutToggle:Set(false) end) end
+    if reason then notify("Auto Put", reason, 8) end
+end
+
+function Build.putMark()
+    local x, y = Auto.here()
+    if not x then return notify("Auto Put", "Kamu belum masuk world", 4) end
+    Build.PutPoint = { x = x, y = y, world = Guard.worldName() }
+    notify("Auto Put", ("Titik ambil ditandai di (%d,%d). Taruh / drop stok item di sini"):format(x, y), 6)
+end
+
+-- Pindah tempat. Platform: lompat naik biasa (tembus dari bawah), turun lewat sisi terdekat (A*).
+-- Block padat: pakai cara naik / turun Dirt Farm lewat lorong ujung.
+function Build.putMove(x, y, live)
+    local function cancel() return not live() end
+    local s = playerState()
+    if s and s.grounded and floor(s.x) == x and floor(s.y - 0.475) == y then return true end
+    local it = ItemDB[Build.PutId]
+    if Build.PutId == Build.PLATFORM_ID or (it and it.platform) then
+        return walkTo(x, y, 45, cancel)
     end
-    table.clear(Build.NameSaved)
-    Build.NameRun = (Build.NameRun or 0) + 1
-    if not on or (Build.NewName or "") == "" then return end
-    local run = Build.NameRun
-    local olds = (Build.OldName or "") ~= "" and { Build.OldName } or { LocalPlayer.DisplayName, LocalPlayer.Name }
+    return Build.walkRows(x, y, live) or (live() and walkTo(x, y, 30, cancel))
+end
+
+-- Stok habis: pergi ke titik ambil dan tunggu sampai item masuk tas
+function Build.putRefill(live)
+    local id, p = Build.PutId, Build.PutPoint
+    if not (p and p.x) then return false, "Item habis dan titik ambil belum ditandai" end
+    if p.world ~= Guard.worldName() then return false, "Item habis: titik ambil ada di world lain, tandai ulang" end
+    local function cancel() return not live() end
+    Build.Phase = "Auto Put: ambil stok"
+    Build.Status = ("Menuju titik ambil (%d,%d)"):format(p.x, p.y)
+    if not Build.putMove(p.x, p.y, live) then
+        if invCount(id) > 0 then return true end
+        return false, "Tidak ada jalan ke titik ambil"
+    end
+    local t0 = os.clock()
+    while live() and os.clock() - t0 < 20 do
+        if invCount(id) > 0 then
+            waitAuto(800) -- beri waktu sisa tumpukan ikut terambil
+            return true
+        end
+        for _, d in ipairs(Drops.snapshot()) do
+            if d.id == id and abs(d.x - p.x - 0.5) <= 3 and abs(d.y - p.y - 0.5) <= 2 then
+                Move.visitDrop(d, cancel)
+                break
+            end
+        end
+        waitAuto(500)
+    end
+    return invCount(id) > 0, "Stok di titik ambil kosong / tas tidak bisa menerima"
+end
+
+-- Tile kosong di baris k (urut kiri -> kanan)
+function Build.putEmpty(P, k, skip)
+    local y, list, spawn = P.rows[k], {}, Refs.World.spawn
+    for _, x in ipairs(P.cols[k]) do
+        local key = y * P.W + x
+        if fgIdAt(x, y) == 0 and not (spawn and spawn.X == x and spawn.Y == y) and (skip[key] or 0) <= os.clock() then
+            list[#list + 1] = { x = x, y = y, key = key }
+        end
+    end
+    return list
+end
+
+function Build.putStart()
+    if Build.Putting then return end
+    local id = Build.PutId
+    local err
+    if not Refs.World then
+        err = "Tekan Hubungkan ke game dulu"
+    elseif not OrigIsDown and not AutoInput.bindMenu() then
+        err = AutoInput.Error or "Kontrol gerak game belum terhubung"
+    elseif not playerState() then
+        err = "Kamu belum masuk world"
+    elseif not (id and ItemDB[id]) then
+        err = "Pilih item Auto Put dulu"
+    elseif #landRows() == 0 then
+        err = "Tidak ada baris yang muat, cek Bentuk Dirt Farm"
+    end
+    if err then
+        if UI.PutToggle then UI.exec(function() UI.PutToggle:Set(false) end) end
+        return notify("Auto Put", err, 5)
+    end
+    if Build.Running then Build.stop("Dihentikan karena Auto Put dimulai") end
+    Build.Clearing = false
+    if State.Running then stopFarm("Dihentikan karena Auto Put dimulai") end
+    if Clear.Running then stopClear("Dihentikan karena Auto Put dimulai") end
+    if Farmer.Running then stopFarmer("Dihentikan karena Auto Put dimulai") end
+    if Splice.Running and Splice.stop then Splice.stop("Dihentikan karena Auto Put dimulai") end
+    if Pabrik.Running then Pabrik.stop("Dihentikan karena Auto Put dimulai") end
+
+    Build.Putting = true
+    Build.PutRun = (Build.PutRun or 0) + 1
+    local run, world = Build.PutRun, Refs.World
+    local function live() return Build.Putting and Build.PutRun == run and alive() and Refs.World == world end
+    table.clear(BadEdge)
+    Build.RespawnTried = {}
+    autoBegin()
     task.spawn(function()
-        local written = {}
-        while Build.NameRun == run and alive() do
-            for _, root in ipairs({ workspace, PlayerGui }) do
-                for _, o in ipairs(root:GetDescendants()) do
-                    if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.Text ~= written[o] then
-                        local text = o.Text
-                        for _, old in ipairs(olds) do
-                            local i, j = string.find(string.lower(text), string.lower(old), 1, true)
-                            if i then
-                                Build.NameSaved[o] = text
-                                written[o] = text:sub(1, i - 1) .. Build.NewName .. text:sub(j + 1)
-                                o.Text = written[o]
-                                break
-                            end
-                        end
+        local ok, e = pcall(function()
+            local skip, tries, sweep = {}, {}, {}
+            local function hold(t, why)
+                tries[t.key] = (tries[t.key] or 0) + 1
+                skip[t.key] = os.clock() + (tries[t.key] >= 4 and 1e9 or 4)
+                Build.Status = ("(%d,%d) %s"):format(t.x, t.y, why)
+            end
+            local function R() return buildReach() - 0.15 end
+            local function canPut(t)
+                local s = playerState()
+                return s ~= nil and s.grounded and stateReaches(s, t.x, t.y, R()) and not overlapsPlayer(t.x, t.y, s)
+            end
+            -- Berdiri di lorong bawah baris (agak di belakang), lalu pasang ke atas depan.
+            local function position(t, dir)
+                if canPut(t) then return true end
+                for _, c in ipairs({ { t.x - dir, t.y + 1 }, { t.x, t.y + 1 }, { t.x - dir, t.y } }) do
+                    if not live() then return false end
+                    if Build.standable(c[1], c[2]) and Build.putMove(c[1], c[2], live) and canPut(t) then return true end
+                end
+                if not live() then return false end
+                local spot = Build.spotFor(t.x, t.y, R(), true)
+                return spot ~= nil and Build.putMove(spot.x, spot.y, live) and canPut(t)
+            end
+
+            while live() do
+                task.wait()
+                AutoInput.active = true
+                -- scan ulang tiap putaran, dari baris paling bawah ke atas
+                local P = Build.plan()
+                if not P then return Build.putStop("Data baris tidak terbaca") end
+                Build.ActivePlan = P
+                local list, row, total = nil, nil, 0
+                for k = P.K, 1, -1 do
+                    local empty = Build.putEmpty(P, k, skip)
+                    total += #empty
+                    if not list and #empty > 0 then list, row = empty, P.rows[k] end
+                end
+                Build.Phase = ("Auto Put: sisa %d tile"):format(total)
+                if UI.PutStatus then
+                    local txt = ("%s\n%s x%d\n%s"):format(Build.Phase, itemName(id), invCount(id), tostring(Build.Status))
+                    pcall(function() UI.PutStatus:SetDesc(txt) end)
+                end
+                if not list then
+                    local waiting = false
+                    for _, untilAt in pairs(skip) do
+                        if untilAt > os.clock() and untilAt < os.clock() + 100 then waiting = true end
                     end
+                    if waiting then task.wait(0.5) continue end
+                    local left = 0
+                    for k = 1, P.K do left += #Build.putEmpty(P, k, {}) end
+                    return Build.putStop(left == 0 and "Selesai, semua baris terisi"
+                        or ("Selesai, %d tile tidak bisa dipasang"):format(left))
+                end
+                if invCount(id) <= 0 then
+                    local got, why = Build.putRefill(live)
+                    if not got and live() then return Build.putStop(why) end
+                    continue -- scan lagi, balik ke baris yang tadi
+                end
+                local s = playerState()
+                if not s or s.dead or not s.grounded then task.wait(0.1) continue end
+
+                local first, last = list[1], list[#list]
+                local dir = Build.snakeDir(sweep, row, first.x, last.x, s)
+                local t = dir > 0 and first or last
+                Build.Status = ("Baris y %d %s"):format(row, dir > 0 and "kiri -> kanan" or "kanan -> kiri")
+                if not position(t, dir) then
+                    if live() then hold(t, "belum bisa dijangkau") end
+                elseif not placeOk(t.x, t.y) then
+                    hold(t, "tidak boleh dipasang")
+                elseif invCount(id) > 0 then
+                    sendSetTile("fg", t.x, t.y, id)
+                    pcall(function() Refs.Inv:remove(id, 1) end)
+                    Build.Placed += 1
+                    task.wait(math.max(State.PlaceMs, 140) / 1000)
+                    -- ditolak server = terbaca kosong lagi di scan berikutnya
+                    tries[t.key] = (tries[t.key] or 0) + 1
+                    skip[t.key] = os.clock() + (tries[t.key] >= 4 and 60 or 1.5)
                 end
             end
-            task.wait(1)
+        end)
+        if not ok then
+            warn("[Xoercy.net] Auto Put error: " .. tostring(e))
+            if Build.PutRun == run then Build.putStop("Error: " .. tostring(e)) end
+        elseif Build.PutRun == run and Build.Putting then
+            Build.putStop("World berubah / sesi berhenti")
         end
     end)
 end
 
 function Build.start()
     Build.Clearing = false
+    if Build.Putting then Build.putStop("Dihentikan karena Bangun Dirt Farm dimulai") end
     if Build.Running then return end
     local err
     if not Build.BlockId then -- belum dipilih: pakai Dirt dari tas
@@ -11335,21 +11557,42 @@ do (function()
     safe(function()
         local c = box(LTab, "Clear World", true)
         UI.ClearStatus = c:Paragraph({ Title = "Sisa block", Desc = "-" })
-        c:Toggle({
+        UI.ClearToggle = c:Toggle({
             Title = "Clear World",
-            Desc = "Pecah dirt, rock, lava, cave di seluruh world",
+            Desc = "Per baris zig-zag: pukul bawah 1x di ujung, lalu pukul depan sampai ujung",
             Value = false,
             Callback = function(on)
                 if on then Build.clearStart() else Build.Clearing = false end
             end,
         })
-        local n = box(LTab, "Name Changer (visual)", true)
-        n:Input({ Title = "Nama asli di game", Desc = "Kosong = nama akun Roblox", Value = "", Placeholder = "Xorcys",
-            Callback = function(t) Build.OldName = t end })
-        n:Input({ Title = "Nama / title baru", Value = "", Placeholder = "[OWNER] Xorcys",
-            Callback = function(t) Build.NewName = t end })
-        n:Toggle({ Title = "Pakai nama baru", Desc = "Hanya terlihat di layar kamu", Value = false,
-            Callback = function(on) Build.nameApply(on) end })
+    end)
+
+    safe(function()
+        local c = box(LTab, "Auto Put", true)
+        UI.PutStatus = c:Paragraph({ Title = "Status Auto Put", Desc = "-" })
+        UI.PutDropdown = c:Dropdown({
+            Title = "Item Auto Put",
+            Desc = "Dari backpack. Matikan Auto Put dulu kalau mau ganti",
+            Values = { "(memuat...)" },
+            Callback = function(opt)
+                local id = tonumber(string.match(opt or "", "%[(%d+)%]$"))
+                if id and not Build.Putting then Build.PutId = id end
+            end,
+        })
+        c:Button({
+            Title = "Tandai titik ambil (posisi karakter)",
+            Desc = "Berdiri di tempat stok item, lalu tekan",
+            Callback = function() Build.putMark() end,
+        })
+        UI.PutToggle = c:Toggle({
+            Title = "Auto Put",
+            Desc = "Isi baris sesuai Bentuk Dirt Farm, dari bawah ke atas",
+            Value = false,
+            Callback = function(on)
+                if on then Build.putStart() else Build.putStop() end
+            end,
+        })
+        UI.LastPutSig = nil
     end)
 
     pcall(function() LTab:Select() end)
@@ -11358,8 +11601,9 @@ do (function()
     task.spawn(function()
         local gui, label, run, startAt, elapsed, last, lastAt = nil, nil, nil, 0, 0, nil, 0
         while alive() do
-            local active = Build.Running or Build.Clearing
-            local id = Build.Running and ("f" .. tostring(Build.RunId)) or ("c" .. tostring(Build.ClearId))
+            local active = Build.Running or Build.Clearing or Build.Putting
+            local id = Build.Running and ("f" .. tostring(Build.RunId))
+                or Build.Putting and ("p" .. tostring(Build.PutRun)) or ("c" .. tostring(Build.ClearId))
             if active and run ~= id then
                 run, startAt, last = id, os.clock(), nil
             end
@@ -11475,6 +11719,7 @@ Session.Cleanup = function()
     State.Running = false
     if Config.AutoSave then pcall(Config.save, false) end -- simpan sebelum ditutup
     Build.Running, Build.AirJump, Pabrik.Running = false, false, false
+    Build.Clearing, Build.Putting = false, false
     State.Override = nil
     pcall(Auto.stopWalk)
     AutoInput.active = false
