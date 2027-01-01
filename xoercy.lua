@@ -8135,7 +8135,15 @@ function Build.goNear(targets, R, maxY, noSelf)
     if Build.Teleport and Land.Picture and (Build.TpFails or 0) < 3 then -- teleport ke tempat yang menjangkau
         for _, t in ipairs(targets) do
             local spot = Build.spotFor(t.x, t.y, R, noSelf, maxY)
-            if spot and Build.tp(spot.x, spot.y, function() return Build.Running end) then return "move" end
+            if spot and floor(s.x) == spot.x and floor(s.y - 0.475) == spot.y then
+                execWalk(spot.x, spot.y) -- rapikan ke tengah tile
+                local c = playerState()
+                if c and stateReaches(c, t.x, t.y, punchReach() - 0.08) then return "move" end
+                skipTile(Build.Skip, t.idx, 8) -- tetap tidak kena: kerjakan tile lain dulu
+                return "move"
+            elseif spot and Build.tp(spot.x, spot.y, function() return Build.Running end) then
+                return "move"
+            end
         end
     end
     local sx, sy = startNode(s)
@@ -8301,7 +8309,11 @@ function Build.carveStep(P, list, live)
         route.dirPass, route.dir = pass, nil
     end
     if not route.dir then -- mulai dari ujung yang paling dekat dengan karakter
-        route.dir = (s.x > (P.x0 + P.x1 + 1) / 2) and -1 or 1
+        local lo, hi = math.huge, -math.huge
+        for _, t in ipairs(list) do
+            if (t.pass or 1) == pass then lo, hi = math.min(lo, t.x), math.max(hi, t.x) end
+        end
+        route.dir = (abs(hi + 0.5 - s.x) < abs(lo + 0.5 - s.x)) and -1 or 1
     end
     local pending, near = {}, {}
     for _, t in ipairs(list) do
@@ -8356,27 +8368,10 @@ function Build.carveStep(P, list, live)
     if not live() or not alive() or Refs.World ~= w then return "wait" end
     local cur = playerState() or s
     local dir = pending[1] and pending[1].dir or 1
-    local function ahead(t) return (t.x + 0.5 - cur.x) * route.dir >= -R end
-    if Land.Picture then
-        dir = route.dir
-        local any = false
-        for _, t in ipairs(pending) do
-            if ahead(t) then any = true; break end
-        end
-        if not any and pending[1] then -- sudah sampai ujung: baru balik arah
-            route.dir = -route.dir
-            dir = route.dir
-        end
-    end
+    if Land.Picture then dir = route.dir end
     table.sort(pending, function(a, b)
-        if Land.Picture then
-            local fa, fb = ahead(a), ahead(b)
-            if fa ~= fb then return fa end
-        end
-        local da = abs(a.x + 0.5 - cur.x) + 2 * abs(a.y + 0.5 - (cur.y - 0.475))
-        local db = abs(b.x + 0.5 - cur.x) + 2 * abs(b.y + 0.5 - (cur.y - 0.475))
-        if da ~= db then return da < db end
-        if a.x ~= b.x then return a.x * dir < b.x * dir end
+        if a.x ~= b.x then return a.x * dir < b.x * dir end -- satu arah sampai ujung
+        if a.y ~= b.y then return a.y < b.y end
         return a.kind == "fill" and b.kind ~= "fill"
     end)
     local goals = {}
@@ -10093,12 +10088,11 @@ function Build.plantStep(P, seed, live, quota)
     for _, t in ipairs(free) do
         if t.y == row then near[#near + 1] = t end
     end
-    table.sort(near, function(a, b) return abs(a.x + 0.5 - s.x) < abs(b.x + 0.5 - s.x) end)
-    while #near > quota do table.remove(near) end
     table.sort(near, function(a, b) return a.x < b.x end)
     if abs(near[#near].x + 0.5 - s.x) < abs(near[1].x + 0.5 - s.x) then
         for i = 1, #near // 2 do near[i], near[#near + 1 - i] = near[#near + 1 - i], near[i] end
     end
+    while #near > quota do table.remove(near) end
     free = near
     Build.glide(free, buildReach() - 0.15, false, false, live, function(t)
         if invCount(seed) <= 0 then return false end
@@ -10153,8 +10147,10 @@ function Build.walkPlace(P, k, dir, live)
     local n = #cols
     if n == 0 then return false end
     local R = buildReach() - 0.15
-    local first = dir > 0 and cols[1] or cols[n]
-    local endX = (dir > 0 and cols[n] or cols[1]) + 0.5
+    local todo = Build.missing(P, k)
+    if #todo == 0 then return true end
+    local first = dir > 0 and todo[1].x or todo[#todo].x
+    local endX = (dir > 0 and todo[#todo].x or todo[1].x) + 0.5
     Build.Status = ("Ke ujung baris y %d"):format(y)
     if not Build.reach(first, y, R, true, live) then return false end
     local s, w = playerState(), Refs.World
@@ -10218,7 +10214,10 @@ function Build.putStep(P, k, live)
     local s = playerState()
     local cols = P.cols[k]
     if not s or #cols == 0 then waitAuto(100); return end
-    local dir = (abs(cols[1] + 0.5 - s.x) <= abs(cols[#cols] + 0.5 - s.x)) and 1 or -1
+    local todo = Build.missing(P, k)
+    if #todo == 0 then return end
+    local dir = (abs(todo[1].x + 0.5 - s.x) <= abs(todo[#todo].x + 0.5 - s.x)) and 1 or -1
+    Build.Lane.pasang = nil
     for pass = 1, 2 do
         if not live() then return end
         Build.walkPlace(P, k, pass == 1 and dir or -dir, live)
@@ -10230,6 +10229,7 @@ function Build.putStep(P, k, live)
             local untilAt = Build.Skip[idx]
             if untilAt and untilAt - now <= 10 then Build.Skip[idx] = nil end
         end
+        if #Build.missing(P, k) == 0 then return end -- sudah penuh: tidak perlu jalan balik
         if invCount(Build.BlockId) <= (Build.Reserve or 0) then return end
     end
     -- masih ada yang tidak terjangkau sambil jalan: datangi satu per satu
@@ -10332,6 +10332,31 @@ function Build.waitSupply(P, seed, live)
     return false
 end
 
+-- Anti diam: 8 detik tanpa kemajuan & tidak pindah tile -> reset rencana lalu geser
+function Build.unstick()
+    local s = playerState()
+    if not s then return end
+    local x, y = floor(s.x), floor(s.y - 0.475)
+    local sig = table.concat({ x, y, State.Broken, State.Collected, Build.Placed, Build.Planted,
+        Build.Harvested, Build.Dug }, ",")
+    if sig ~= Build.Sig or string.find(Build.Phase, "^Menunggu") then
+        Build.Sig, Build.SigAt = sig, os.clock()
+        return
+    end
+    if os.clock() - Build.SigAt < 8 or not s.grounded then return end
+    Build.SigAt = os.clock()
+    notify("Dirt Farm", "Karakter diam, cari jalan ulang", 4)
+    releaseInput()
+    AutoInput.active = true
+    table.clear(Build.Skip)
+    table.clear(BuildFail)
+    table.clear(BadEdge)
+    Reach, Build.Route, Build.TpFails = nil, nil, 0
+    for _, dx in ipairs({ 1, -1, 2, -2 }) do
+        if Build.standable(x + dx, y) and execWalk(x + dx, y) then break end
+    end
+end
+
 -- Tugas dikunci sampai selesai supaya tidak mondar-mandir:
 --   "ambil"  : ambil semua drop (baris per baris) sampai habis / tas penuh
 --   "panen"  : panen semua pohon siap, lalu "ambil"
@@ -10346,8 +10371,9 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     Build.BuryTry = {}
+    Build.Sig, Build.SigAt = nil, os.clock()
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v19: tanam di tempat, tanam 2x, mode clean, auto respawn", 5)
+    notify("Bangun Dirt Farm", "Logika v20: anti diam, sekali jalan, timer & notifikasi", 5)
     while live() do
         task.wait()
         local P = Build.plan()
@@ -10356,6 +10382,7 @@ function Build.smartLoop(runId)
             break
         end
         Build.ActivePlan = P
+        Build.unstick()
         if Land.Picture and Build.recover(P, live) then continue end
         if Build.lavaStep(P, live) then continue end
         if Build.Surface == nil then Build.Surface = Build.findSurface(P) end
@@ -10965,6 +10992,45 @@ do (function()
 
 
     pcall(function() LTab:Select() end)
+
+    -- Panel kecil di layar: timer + kegiatan sekarang, plus notifikasi tiap ganti kegiatan
+    task.spawn(function()
+        local gui, label, run, startAt, elapsed, last, lastAt = nil, nil, nil, 0, 0, nil, 0
+        while alive() do
+            if Build.Running and run ~= Build.RunId then
+                run, startAt, last = Build.RunId, os.clock(), nil
+            end
+            if run then
+                if Build.Running then elapsed = math.floor(os.clock() - startAt) end
+                if not gui then
+                    pcall(function()
+                        gui = Instance.new("ScreenGui")
+                        gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "XoercyTimer", false, 1000000
+                        label = Instance.new("TextLabel")
+                        label.AnchorPoint = Vector2.new(0.5, 0)
+                        label.Position, label.Size = UDim2.new(0.5, 0, 0, 8), UDim2.new(0, 330, 0, 62)
+                        label.BackgroundColor3, label.BackgroundTransparency = Color3.fromRGB(16, 21, 34), 0.2
+                        label.TextColor3 = Color3.fromRGB(232, 238, 249)
+                        label.Font, label.TextSize, label.TextWrapped = Enum.Font.GothamMedium, 13, true
+                        label.Parent = gui
+                        Instance.new("UICorner", label).CornerRadius = UDim.new(0, 10)
+                        gui.Parent = Session.GuiParent(PlayerGui)
+                    end)
+                end
+                if label then
+                    label.Text = ("%s  %02d:%02d:%02d\n%s\n%s"):format(Build.Running and "JALAN" or "BERHENTI",
+                        elapsed // 3600, elapsed // 60 % 60, elapsed % 60, tostring(Build.Phase), tostring(Build.Status))
+                end
+                local kind = tostring(Build.Phase):match("^[^:%(%d]+")
+                if Build.Running and kind and kind ~= last and os.clock() - lastAt >= 3 then
+                    last, lastAt = kind, os.clock()
+                    notify("Sedang: " .. kind, tostring(Build.Phase), 3)
+                end
+            end
+            task.wait(0.5)
+        end
+        if gui then gui:Destroy() end
+    end)
 
     task.spawn(function()
         while alive() do
