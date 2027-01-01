@@ -3806,7 +3806,7 @@ local Reach = nil            -- daftar tile yang bisa dijangkau (cache)
 
 local function autoOn()
     return (Clear.Running or Farmer.Running or Splice.Roaming or Pabrik.Running or Build.Running or Move.Homing
-        or Vend.Running or Move.WorkCollect or Build.Clearing or Build.Putting) and alive()
+        or Vend.Running or Move.WorkCollect or Build.Clearing or Build.Putting or Build.Breaking) and alive()
 end
 
 local function setMoveStatus(text)
@@ -5161,7 +5161,7 @@ end
 
 local function autoEnd()
     if Clear.Running or Farmer.Running or Splice.Roaming or Pabrik.Running or Build.Running or Move.Homing
-        or Vend.Running or Move.WorkCollect or Build.Clearing or Build.Putting then
+        or Vend.Running or Move.WorkCollect or Build.Clearing or Build.Putting or Build.Breaking then
         return
     end
     AutoInput.active = false
@@ -11161,6 +11161,315 @@ function Build.start()
     end)
 end
 
+---------------------------------------------------------------------
+-- AUTO BREAK: hanya memecah block pilihan di dalam area (garis kuning)
+---------------------------------------------------------------------
+do (function()
+    local AB = {
+        Areas = {},       -- [nama world] = { x1, y1, x2, y2 }
+        Ids = {},         -- ["id"] = true : target yang dipilih
+        All = false,      -- true = semua yang bisa dipecah di dalam area
+        Bg = true,        -- ikut pecah background
+        Walk = true,      -- jalan / lompat sendiri kalau target jauh
+        Ms = 200,         -- jeda tiap pukulan
+        Status = "-",
+        Broken = 0,
+    }
+    Build.AB = AB
+    Config.add("AutoBreak", AB, { "Areas", "Ids", "All", "Bg", "Walk", "Ms" })
+
+    local function worldName() return tostring(Refs.World and rawget(Refs.World, "name") or "?") end
+    function AB.area() return AB.Areas[worldName()] end
+
+    function AB.setArea(ax, ay, bx, by)
+        local w = Refs.World
+        if not w then return end
+        local function cx(v) return math.clamp(v, 0, w.w - 1) end
+        local function cy(v) return math.clamp(v, 0, w.h - 1) end
+        AB.Areas[worldName()] = {
+            x1 = cx(math.min(ax, bx)), y1 = cy(math.min(ay, by)),
+            x2 = cx(math.max(ax, bx)), y2 = cy(math.max(ay, by)),
+        }
+        local a = AB.area()
+        notify("Auto Break", ("Area disimpan: x %d-%d, y %d-%d"):format(a.x1, a.x2, a.y1, a.y2), 5)
+    end
+
+    local function wanted(id)
+        return id ~= nil and id ~= 0 and (AB.All or AB.Ids[tostring(id)] == true) and canBreak(id)
+    end
+
+    -- layer yang boleh dipecah di tile ini (nil = tidak ada target)
+    local function layerAt(x, y)
+        local fg = tileAt("fg", x, y)
+        if fg == nil then return nil end
+        local sp = Refs.World.spawn
+        if sp and sp.X == x and sp.Y == y then return nil end
+        if fg ~= 0 then
+            if wanted(fg) then return "fg", fg end
+            return nil
+        end
+        local bg = tileAt("bg", x, y)
+        if AB.Bg and wanted(bg) then return "bg", bg end
+        return nil
+    end
+
+    local function scan(a, skip)
+        local list, now, W = {}, os.clock(), Refs.World.w
+        for y = a.y1, a.y2 do
+            for x = a.x1, a.x2 do
+                local idx = y * W + x
+                if layerAt(x, y) and (skip[idx] or 0) <= now and canWorkAt(x, y) then
+                    list[#list + 1] = { x = x, y = y, idx = idx }
+                end
+            end
+        end
+        return list
+    end
+
+    local function status(text)
+        AB.Status = text
+    end
+
+    function AB.stop(reason)
+        if not Build.Breaking then return end
+        Build.Breaking = false
+        releaseInput()
+        autoEnd()
+        status(reason or "Dihentikan")
+        if UI.BreakToggle then UI.exec(function() UI.BreakToggle:Set(false) end) end
+        if reason then notify("Auto Break", reason, 5) end
+    end
+
+    local function loop(run)
+        local function live() return Build.Breaking and AB.Run == run and alive() end
+        local skip, tries = {}, {}
+        while live() do
+            task.wait()
+            local w, s, a = Refs.World, playerState(), AB.area()
+            if not w or not s or s.dead then
+                status("Menunggu karakter / world")
+                task.wait(0.4)
+                continue
+            end
+            if not a then
+                status("Area world ini belum ditandai")
+                task.wait(0.4)
+                continue
+            end
+            local list = scan(a, skip)
+            if #list == 0 then
+                status("Menunggu block / item di area")
+                task.wait(0.08)
+                continue
+            end
+
+            local R = punchReach() - 0.08
+            local cy = s.y - 0.475
+            local foot = floor(s.y + 0.01)
+            local function dist(t)
+                local d = abs(t.x + 0.5 - s.x) + abs(t.y + 0.5 - cy)
+                if t.y == foot and abs(t.x + 0.5 - s.x) < 0.8 then d = d + 100 end -- pijakan paling akhir
+                return d
+            end
+            table.sort(list, function(p, q) return dist(p) < dist(q) end)
+
+            local target = nil
+            for _, t in ipairs(list) do
+                if stateReaches(s, t.x, t.y, R) then target = t; break end
+            end
+
+            if target then
+                local t0 = os.clock()
+                local layer, id = layerAt(target.x, target.y)
+                if layer then
+                    local r, why = tryBreak(target.x, target.y, AB.Bg, true, 0.15, live)
+                    if not live() then break end
+                    if why == "native-missing" or why == "punch-error" then
+                        return AB.stop("Fungsi pukul bermasalah, tekan Hubungkan ke game")
+                    end
+                    if r == "broke" then
+                        AB.Broken = AB.Broken + 1
+                        tries[target.idx] = nil
+                        status(("Pecah %s (%d,%d)"):format(itemName(id), target.x, target.y))
+                    else
+                        tries[target.idx] = (tries[target.idx] or 0) + 1
+                        status(("Pukul %s (%d,%d)"):format(itemName(id), target.x, target.y))
+                        if why == "punch-rejected" or tries[target.idx] >= 80 then
+                            skip[target.idx], tries[target.idx] = os.clock() + 5, nil
+                        end
+                    end
+                    local rest = math.max(AB.Ms, 190) / 1000 - (os.clock() - t0)
+                    if rest > 0 then task.wait(rest) end
+                end
+            elseif not AB.Walk then
+                status("Target di luar jangkauan (Jalan otomatis mati)")
+                task.wait(0.1)
+            elseif s.grounded then
+                if not OrigIsDown and not AutoInput.bindMenu() then
+                    status("Kontrol gerak belum terhubung, tekan Hubungkan ke game")
+                    task.wait(1)
+                    continue
+                end
+                local sx, sy = startNode(s)
+                local goals = { noSelf = true, los = true }
+                for _, t in ipairs(list) do goals[t.idx] = true end
+                local first = list[1]
+                status(("Menuju (%d,%d)"):format(first.x, first.y))
+                AutoInput.active = true
+                local path = astar(sx, sy, goals, first.x, first.y, R - 0.2, false)
+                local ok = path ~= nil and #path > 0
+                    and followPath(path, function() return not live() end)
+                releaseInput()
+                if Build.Breaking then AutoInput.active = false end
+                if not ok and live() then
+                    -- tidak ada jalan: coba lagi sebentar lagi, sambil tetap memantau target dekat
+                    skip[first.idx] = os.clock() + 3
+                    status(("Belum ada jalan ke (%d,%d)"):format(first.x, first.y))
+                    task.wait(0.2)
+                end
+            end
+        end
+    end
+
+    function AB.start()
+        if Build.Breaking then return end
+        local err
+        if not Refs.World then
+            err = "Data world belum ketemu. Tekan 'Hubungkan ke game'"
+        elseif type(Refs.Punch) ~= "function" then
+            err = "Fungsi pukul belum ketemu. Tekan 'Hubungkan ke game'"
+        elseif not AB.area() then
+            err = "Tandai area dulu"
+        elseif not AB.All and next(AB.Ids) == nil then
+            err = "Pilih target dulu"
+        end
+        if err then
+            notify("Auto Break", err, 5)
+            if UI.BreakToggle then UI.exec(function() UI.BreakToggle:Set(false) end) end
+            return
+        end
+        -- matikan mode lain supaya tidak rebutan karakter
+        if Build.Running then Build.stop("Dihentikan karena Auto Break dimulai") end
+        if Build.Putting then Build.putStop("Dihentikan karena Auto Break dimulai") end
+        Build.Clearing = false
+        if State.Running then stopFarm("Dihentikan karena Auto Break dimulai") end
+        if Clear.Running then stopClear("Dihentikan karena Auto Break dimulai") end
+        if Farmer.Running then stopFarmer("Dihentikan karena Auto Break dimulai") end
+        if Splice.Running and Splice.stop then Splice.stop("Dihentikan karena Auto Break dimulai") end
+        if Pabrik.Running and Pabrik.stop then Pabrik.stop("Dihentikan karena Auto Break dimulai") end
+
+        Build.Breaking = true
+        AB.Run = (AB.Run or 0) + 1
+        AB.Broken = 0
+        local run = AB.Run
+        table.clear(BadEdge)
+        autoBegin()
+        AutoInput.active = false -- tombol manual tetap bisa dipakai saat menunggu
+        task.spawn(function()
+            local ok, e = pcall(loop, run)
+            if not ok and AB.Run == run then
+                warn("[Xoercy.net] Auto Break error: " .. tostring(e))
+                AB.stop("Error: " .. tostring(e))
+            end
+        end)
+    end
+
+    -- ---------- Tap layar untuk memilih tile ----------
+    local function tileFromScreen(pos)
+        local v = getView()
+        if not v then return nil end
+        local rel = Vector2.new(pos.X, pos.Y) - v.tiles.AbsolutePosition
+        return floor(rel.X / v.ts) + State.CalibX, floor(rel.Y / v.ts) + State.CalibY
+    end
+
+    function AB.pick(count, prompts, done)
+        if AB.PickConn then AB.PickConn:Disconnect() end
+        local picked = {}
+        pcall(function() UI.Window:Close() end)
+        notify("Auto Break", prompts[1], 5)
+        local readyAt = os.clock() + 0.5
+        AB.PickConn = UserInputService.InputBegan:Connect(function(input)
+            local t = input.UserInputType
+            if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
+            if os.clock() < readyAt or not alive() then return end
+            local x, y = tileFromScreen(input.Position)
+            if not x then return end
+            picked[#picked + 1] = { x = x, y = y }
+            readyAt = os.clock() + 0.4
+            if #picked < count then
+                notify("Auto Break", prompts[#picked + 1], 5)
+            else
+                AB.PickConn:Disconnect()
+                AB.PickConn = nil
+                done(picked)
+                pcall(function() UI.Window:Open() end)
+            end
+        end)
+        table.insert(Connections, AB.PickConn)
+    end
+
+    -- Kotak kuning sementara untuk mengecek area yang tersimpan
+    function AB.show()
+        local a = AB.area()
+        if not a then return notify("Auto Break", "Area world ini belum ditandai", 4) end
+        pcall(function() UI.Window:Close() end)
+        task.spawn(function()
+            local gui = Instance.new("ScreenGui")
+            gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "XoercyArea", false, 999999
+            local box = Instance.new("Frame")
+            box.BackgroundColor3, box.BackgroundTransparency = Color3.fromRGB(255, 220, 0), 0.7
+            box.BorderSizePixel = 0
+            box.Parent = gui
+            pcall(function() gui.Parent = Session.GuiParent(PlayerGui) end)
+            local t0 = os.clock()
+            while alive() and os.clock() - t0 < 5 do
+                local v = getView()
+                if v then
+                    local p = v.tiles.AbsolutePosition
+                    box.Position = UDim2.fromOffset(p.X + (a.x1 - State.CalibX) * v.ts, p.Y + (a.y1 - State.CalibY) * v.ts)
+                    box.Size = UDim2.fromOffset((a.x2 - a.x1 + 1) * v.ts, (a.y2 - a.y1 + 1) * v.ts)
+                end
+                task.wait()
+            end
+            gui:Destroy()
+            pcall(function() UI.Window:Open() end)
+        end)
+    end
+
+    -- ---------- Daftar target: isi tas + isi area + yang sudah dipilih ----------
+    local function label(id) return ("%s [%d]"):format(itemName(id), id) end
+
+    function AB.refreshList()
+        if not UI.BreakDropdown then return end
+        local seen, labels, chosen = {}, {}, {}
+        local function add(id)
+            id = tonumber(id)
+            if not id or id == 0 or seen[id] or not canBreak(id) then return end
+            seen[id] = true
+            local text = label(id)
+            labels[#labels + 1] = text
+            if AB.Ids[tostring(id)] then chosen[#chosen + 1] = text end
+        end
+        local a = Refs.World and AB.area()
+        if a then
+            for y = a.y1, a.y2 do
+                for x = a.x1, a.x2 do
+                    add(tileAt("fg", x, y))
+                    add(tileAt("bg", x, y))
+                end
+            end
+        end
+        for _, slot in ipairs(Refs.inventoryEntries()) do add(slot.id) end
+        for id in pairs(AB.Ids) do add(id) end
+        table.sort(labels)
+        if #labels == 0 then labels = { "(belum ada item)" } end
+        AB.Refreshing = true
+        UI.ddRefresh(UI.BreakDropdown, labels)
+        UI.exec(function() UI.BreakDropdown:Select(chosen) end)
+        AB.Refreshing = false
+    end
+end)() end
+
 Auto.landInfo = landInfo
 Auto.landRows = landRows
 Auto.seedOfBlock = seedOfBlock
@@ -11409,17 +11718,180 @@ local function reconnect(show)
 end
 
 ---------------------------------------------------------------------
--- TAB: DIRT FARM
+-- MENU: tiap fitur di tab sendiri
 ---------------------------------------------------------------------
 do (function()
-    local LTab = makeTab("Dirt Farm", "layout-grid", "farm")
+    local BTab = makeTab("Auto Break", "pickaxe")
+    local LTab = makeTab("Dirt Farm", "layout-grid")
+    local CTab = makeTab("Clear World", "eraser")
+    local PTab = makeTab("Auto Put", "package")
+    local STab = makeTab("Pengaturan", "settings")
 
+    -----------------------------------------------------------------
+    -- Tab Auto Break
+    -----------------------------------------------------------------
+    local AB = Build.AB
+    safe(function()
+        UI.BreakStatus = BTab:Paragraph({ Title = "Status Auto Break", Desc = "-" })
+    end)
+
+    local bRun = box(BTab, "1. Jalankan", true)
+    local bArea = box(BTab, "2. Area (garis kuning)", true)
+    local bTarget = box(BTab, "3. Target", true)
+    local bOpt = box(BTab, "4. Pengaturan break", false)
+
+    safe(function()
+        UI.BreakToggle = bRun:Toggle({
+            Title = "Auto Break",
+            Desc = "Pecah target di dalam area. Kalau kosong: diam menunggu",
+            Value = false,
+            Callback = function(on)
+                if on then AB.start() else AB.stop() end
+            end,
+        })
+    end)
+
+    safe(function()
+        bArea:Button({
+            Title = "Tandai area (tap 2 pojok)",
+            Desc = "Tap tile pojok kiri-atas, lalu pojok kanan-bawah di dalam garis kuning",
+            Callback = function()
+                if not Refs.World then return notify("Auto Break", "Hubungkan ke game dulu", 4) end
+                AB.pick(2, { "Tap pojok KIRI-ATAS area", "Sekarang tap pojok KANAN-BAWAH" }, function(p)
+                    AB.setArea(p[1].x, p[1].y, p[2].x, p[2].y)
+                    UI.later("ab-list", AB.refreshList, 0.2)
+                end)
+            end,
+        })
+        bArea:Button({
+            Title = "Cek area",
+            Desc = "Tampilkan kotak kuning 5 detik",
+            Callback = function() AB.show() end,
+        })
+    end)
+    -- cadangan kalau tap meleset: pakai posisi karakter sebagai pojok
+    safe(function()
+        local first
+        bArea:Button({
+            Title = "Pojok 1 = posisi karakter",
+            Callback = function()
+                local x, y = Auto.here()
+                if not x then return notify("Auto Break", "Kamu belum masuk world", 4) end
+                first = { x = x, y = y, world = Guard.worldName() }
+                notify("Auto Break", ("Pojok 1: (%d,%d)"):format(x, y), 3)
+            end,
+        })
+        bArea:Button({
+            Title = "Pojok 2 = posisi karakter",
+            Callback = function()
+                local x, y = Auto.here()
+                if not x or not first or first.world ~= Guard.worldName() then
+                    return notify("Auto Break", "Tandai pojok 1 dulu di world ini", 4)
+                end
+                AB.setArea(first.x, first.y, x, y)
+                UI.later("ab-list", AB.refreshList, 0.2)
+            end,
+        })
+    end)
+
+    safe(function()
+        UI.BreakDropdown = bTarget:Dropdown({
+            Title = "Block / item yang dipecah",
+            Desc = "Bisa pilih lebih dari satu",
+            Values = { "(belum ada item)" },
+            Value = {},
+            Multi = true,
+            AllowNone = true,
+            Callback = function(opts)
+                if AB.Refreshing or type(opts) ~= "table" then return end
+                local ids = {}
+                for _, opt in pairs(opts) do
+                    local text = type(opt) == "table" and opt.Title or opt
+                    local id = string.match(tostring(text), "%[(%d+)%]$")
+                    if id then ids[id] = true end
+                end
+                AB.Ids = ids
+            end,
+        })
+    end)
+    safe(function()
+        bTarget:Button({
+            Title = "Pilih target dengan tap block",
+            Desc = "Tap block di world untuk menambahkannya",
+            Callback = function()
+                AB.pick(1, { "Tap block yang mau dipecah" }, function(p)
+                    local id = tileAt("fg", p[1].x, p[1].y)
+                    if not id or id == 0 then id = tileAt("bg", p[1].x, p[1].y) end
+                    if not id or not canBreak(id) then
+                        return notify("Auto Break", "Tile itu kosong / tidak bisa dipecah", 4)
+                    end
+                    AB.Ids[tostring(id)] = true
+                    notify("Auto Break", "Target ditambah: " .. itemName(id), 4)
+                    UI.later("ab-list", AB.refreshList, 0.2)
+                end)
+            end,
+        })
+        bTarget:Button({ Title = "Muat ulang daftar", Callback = function() UI.later("ab-list", AB.refreshList) end })
+        bTarget:Button({
+            Title = "Hapus pilihan target",
+            Callback = function() AB.Ids = {}; UI.later("ab-list", AB.refreshList) end,
+        })
+        bTarget:Toggle({
+            Title = "Pecah semua di area",
+            Desc = "Abaikan pilihan di atas (lock tetap aman)",
+            Value = AB.All,
+            Callback = function(on) AB.All = on end,
+        })
+    end)
+
+    addNumber(bOpt, {
+        Title = "Jeda pukul (ms)", Desc = "200 = cepat. Kalau banyak meleset, naikkan",
+        Min = 190, Max = 500, Step = 5, Default = math.clamp(AB.Ms, 190, 500),
+        Callback = function(v) AB.Ms = math.floor(v) end,
+    })
+    safe(function()
+        bOpt:Toggle({
+            Title = "Jalan & lompat otomatis",
+            Desc = "Datangi target yang di luar jangkauan",
+            Value = AB.Walk,
+            Callback = function(on) AB.Walk = on end,
+        })
+        bOpt:Toggle({
+            Title = "Pecah background juga",
+            Value = AB.Bg,
+            Callback = function(on) AB.Bg = on end,
+        })
+    end)
+
+    task.spawn(function()
+        local shown
+        task.wait(2)
+        UI.later("ab-list", AB.refreshList)
+        while alive() do
+            if UI.BreakStatus and UI.visible("Auto Break") then
+                local a = Refs.World and AB.area()
+                local txt = ("Status : %s\nArea   : %s\nPecah  : %d\nAksi   : %s"):format(
+                    Build.Breaking and "JALAN" or "BERHENTI",
+                    a and ("x %d-%d, y %d-%d"):format(a.x1, a.x2, a.y1, a.y2) or "belum ditandai",
+                    AB.Broken, AB.Status)
+                if txt ~= shown then
+                    shown = txt
+                    pcall(function() UI.BreakStatus:SetDesc(txt) end)
+                end
+            end
+            task.wait(0.5)
+        end
+    end)
+
+    -----------------------------------------------------------------
+    -- Tab Dirt Farm
+    -----------------------------------------------------------------
     safe(function()
         UI.LahanStatus = LTab:Paragraph({ Title = "Status Dirt Farm", Desc = "-" })
     end)
 
     local lCtl = box(LTab, "Bangun Dirt Farm", true)
-    local lShape = box(LTab, "Bentuk Dirt Farm", true)
+    local lShape = box(LTab, "Bentuk Dirt Farm", false)
 
     safe(function()
         UI.BuildToggle = lCtl:Toggle({
@@ -11427,41 +11899,10 @@ do (function()
             Desc = "Gali per baris tanpa kembali ke awal, pukulan lebih rapat, lava terjangkau didahulukan. Block kurang: produksi 1 baris",
             Value = false,
             Callback = function(on)
-                if on then Build.start() elseif Build.Running then Build.stop() end
+                if on then Build.AB.stop(); Build.start() elseif Build.Running then Build.stop() end
             end,
         })
     end)
-
-    safe(function()
-        lCtl:Button({
-            Title = "Hubungkan ke game",
-            Desc = "Pakai setelah pindah world",
-            Callback = function() UI.later("reconnect", function() reconnect("Koneksi") end) end,
-        })
-    end)
-    addNumber(lCtl, {
-        Title = "Jeda pasang (ms)", Desc = "Kecil = cepat. Banyak yang bolong = naikkan",
-        Min = 140, Max = 600, Step = 10, Default = math.clamp(State.PlaceMs, 140, 600),
-        Callback = function(v) State.PlaceMs = math.floor(v) end,
-    })
-    safe(function()
-        lCtl:Toggle({
-            Title = "Mode hemat (tanpa efek & suara)",
-            Desc = "Untuk HP yang berat / patah-patah",
-            Value = State.LiteMode,
-            Callback = function(on) State.LiteMode = on; setLite(on) end,
-        })
-    end)
-
-    safe(function()
-        UI.RecordToggle = lCtl:Toggle({
-            Title = "Rekam gerakan (maks 40 detik)",
-            Desc = "Nyalakan, naik manual, lalu matikan. Hasilnya otomatis disalin",
-            Value = false,
-            Callback = function(on) Build.record(on) end,
-        })
-    end)
-
     safe(function()
         UI.BuildBlockDropdown = lCtl:Dropdown({
             Title = "Block Dirt Farm",
@@ -11471,6 +11912,19 @@ do (function()
                 local id = tonumber(string.match(opt or "", "%[(%d+)%]$"))
                 if id then Build.BlockId = id end
             end,
+        })
+    end)
+    addNumber(lCtl, {
+        Title = "Jeda pasang (ms)", Desc = "Kecil = cepat. Banyak yang bolong = naikkan",
+        Min = 140, Max = 600, Step = 10, Default = math.clamp(State.PlaceMs, 140, 600),
+        Callback = function(v) State.PlaceMs = math.floor(v) end,
+    })
+    safe(function()
+        lCtl:Toggle({
+            Title = "Cari seed otomatis",
+            Desc = "Kalau tidak ada seed & pohon: sisakan 10 block, pasang-pecah sampai dapat seed",
+            Value = Build.FindSeed,
+            Callback = function(on) Build.FindSeed = on end,
         })
     end)
 
@@ -11490,15 +11944,6 @@ do (function()
         Min = 1, Max = 4, Step = 1, Default = Land.Margin,
         Callback = function(v) Land.Margin, Land.Cache = math.floor(v), nil end,
     })
-    safe(function()
-        lCtl:Toggle({
-            Title = "Cari seed otomatis",
-            Desc = "Kalau tidak ada seed & pohon: sisakan 10 block, pasang-pecah sampai dapat seed",
-            Value = Build.FindSeed,
-            Callback = function(on) Build.FindSeed = on end,
-        })
-    end)
-
     local function num(text, def)
         local v = tonumber(tostring(text or ""):match("%-?%d+"))
         return v or def
@@ -11513,7 +11958,6 @@ do (function()
             Callback = function(t) Land.X0 = math.max(0, num(t, Land.X0)) end,
         })
     end)
-
     safe(function()
         lShape:Input({
             Title = "X akhir",
@@ -11523,7 +11967,6 @@ do (function()
             Callback = function(t) Land.X1 = math.max(0, num(t, Land.X1)) end,
         })
     end)
-
     safe(function()
         lShape:Input({
             Title = "Y baris atas",
@@ -11533,7 +11976,6 @@ do (function()
             Callback = function(t) Land.Y0 = math.max(1, num(t, Land.Y0)) end,
         })
     end)
-
     safe(function()
         lShape:Button({
             Title = "Pakai posisi karakter sebagai pojok kiri-atas",
@@ -11551,24 +11993,27 @@ do (function()
         })
     end)
 
-
-
-
+    -----------------------------------------------------------------
+    -- Tab Clear World
+    -----------------------------------------------------------------
     safe(function()
-        local c = box(LTab, "Clear World", true)
+        local c = box(CTab, "Clear World", true)
         UI.ClearStatus = c:Paragraph({ Title = "Sisa block", Desc = "-" })
         UI.ClearToggle = c:Toggle({
             Title = "Clear World",
             Desc = "Per baris zig-zag: pukul bawah 1x di ujung, lalu pukul depan sampai ujung",
             Value = false,
             Callback = function(on)
-                if on then Build.clearStart() else Build.Clearing = false end
+                if on then Build.AB.stop(); Build.clearStart() else Build.Clearing = false end
             end,
         })
     end)
 
+    -----------------------------------------------------------------
+    -- Tab Auto Put
+    -----------------------------------------------------------------
     safe(function()
-        local c = box(LTab, "Auto Put", true)
+        local c = box(PTab, "Auto Put", true)
         UI.PutStatus = c:Paragraph({ Title = "Status Auto Put", Desc = "-" })
         UI.PutDropdown = c:Dropdown({
             Title = "Item Auto Put",
@@ -11589,13 +12034,42 @@ do (function()
             Desc = "Isi baris sesuai Bentuk Dirt Farm, dari bawah ke atas",
             Value = false,
             Callback = function(on)
-                if on then Build.putStart() else Build.putStop() end
+                if on then Build.AB.stop(); Build.putStart() else Build.putStop() end
             end,
         })
         UI.LastPutSig = nil
     end)
 
-    pcall(function() LTab:Select() end)
+    -----------------------------------------------------------------
+    -- Tab Pengaturan
+    -----------------------------------------------------------------
+    local sGame = box(STab, "Koneksi & performa", true)
+    local sTool = box(STab, "Alat bantu", false)
+    safe(function()
+        sGame:Button({
+            Title = "Hubungkan ke game",
+            Desc = "Pakai setelah pindah world",
+            Callback = function() UI.later("reconnect", function() reconnect("Koneksi") end) end,
+        })
+    end)
+    safe(function()
+        sGame:Toggle({
+            Title = "Mode hemat (tanpa efek & suara)",
+            Desc = "Untuk HP yang berat / patah-patah",
+            Value = State.LiteMode,
+            Callback = function(on) State.LiteMode = on; setLite(on) end,
+        })
+    end)
+    safe(function()
+        UI.RecordToggle = sTool:Toggle({
+            Title = "Rekam gerakan (maks 40 detik)",
+            Desc = "Nyalakan, naik manual, lalu matikan. Hasilnya otomatis disalin",
+            Value = false,
+            Callback = function(on) Build.record(on) end,
+        })
+    end)
+
+    pcall(function() BTab:Select() end)
 
     -- Panel kecil di layar: timer + kegiatan sekarang, plus notifikasi tiap ganti kegiatan
     task.spawn(function()
@@ -11719,7 +12193,7 @@ Session.Cleanup = function()
     State.Running = false
     if Config.AutoSave then pcall(Config.save, false) end -- simpan sebelum ditutup
     Build.Running, Build.AirJump, Pabrik.Running = false, false, false
-    Build.Clearing, Build.Putting = false, false
+    Build.Clearing, Build.Putting, Build.Breaking = false, false, false
     State.Override = nil
     pcall(Auto.stopWalk)
     AutoInput.active = false
