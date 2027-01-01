@@ -10336,31 +10336,77 @@ function Build.reach(x, y, R, placing, live)
     return s ~= nil and s.grounded and stateReaches(s, x, y, R)
 end
 
--- Ambil semua drop di lahan (onlyY = hanya baris itu). true = ada yang dikerjakan
-function Build.vacuum(P, live, onlyY)
-    local now, n = os.clock(), 0
-    local y0, y1 = math.max(0, P.rows[1] - 1), P.rows[P.K] + 1
+-- Drop ini masih perlu diambil? (di dalam lahan, tas belum penuh, tidak terkubur)
+function Build.wantDrop(P, d, onlyY)
+    local x, y = floor(d.x), floor(d.y)
+    if x < P.x0 or x > P.x1 or y < math.max(0, P.rows[1] - 1) or y > P.rows[P.K] + 1 then return false end
+    if onlyY and y ~= onlyY then return false end
+    if not d.uid or d.display or (d.n or 0) <= 0 or solidAt(x, y) or Build.nearSpot(d) then return false end
+    if d.id ~= 112 and (invCount(d.id) >= 200 or Drops.room(d.id) == 0) then return false end -- tas penuh: biarkan dulu
+    return (Build.VacSkip[d.uid] or 0) < os.clock()
+end
+
+function Build.pendingDrops(P, onlyY)
+    local out = {}
     for _, d in ipairs(Drops.snapshot()) do
-        if not live() or n >= 25 then break end
-        local x, y = floor(d.x), floor(d.y)
-        local key = x .. "," .. y .. "," .. tostring(d.id)
-        if x >= P.x0 and x <= P.x1 and y >= y0 and y <= y1 and (not onlyY or y == onlyY)
-            and invCount(d.id) < 200 and (Build.VacSkip[key] or 0) < now and not Build.nearSpot(d) then
+        if Build.wantDrop(P, d, onlyY) then out[#out + 1] = d end
+    end
+    return out
+end
+
+-- Ambil drop 1 BARIS sekali jalan: mulai dari ujung terdekat, terus satu arah sampai ujung lain.
+-- Baris yang paling dekat dikerjakan dulu. true = masih ada yang dikerjakan
+function Build.vacuum(P, live, onlyY)
+    local list = Build.pendingDrops(P, onlyY)
+    local s = playerState()
+    if not s or #list == 0 then return false end
+    local row, bd = nil, nil
+    for _, d in ipairs(list) do
+        local dist = abs(floor(d.y) + 1 - s.y) * 1000 + abs(d.x - s.x)
+        if not bd or dist < bd then row, bd = floor(d.y), dist end
+    end
+    local inRow = {}
+    for _, d in ipairs(list) do
+        if floor(d.y) == row then inRow[#inRow + 1] = d end
+    end
+    table.sort(inRow, function(a, b) return a.x < b.x end)
+    if abs(inRow[#inRow].x - s.x) < abs(inRow[1].x - s.x) then
+        for i = 1, #inRow // 2 do inRow[i], inRow[#inRow + 1 - i] = inRow[#inRow + 1 - i], inRow[i] end
+    end
+    for _, d in ipairs(inRow) do
+        if not live() then break end
+        if Drops.key(Drops.list, d) ~= nil and Build.wantDrop(P, d, row) then
+            local x, y = floor(d.x), floor(d.y)
+            Build.Status = ("Ambil drop (%d,%d)"):format(x, y)
             local spot = Build.standable(x, y) and { x = x, y = y } or Build.spotFor(x, y, 1.2, false)
-            if spot then
-                n += 1
-                Build.Status = ("Ambil drop (%d,%d)"):format(x, y)
-                if Build.tp(spot.x, spot.y, live) then
-                    task.wait(0.12)
-                    if Drops.key(Drops.list, d) ~= nil then Move.visitDrop(d, function() return not live() end) end
-                end
-                if Drops.key(Drops.list, d) ~= nil then Build.VacSkip[key] = os.clock() + 20 end
-            else
-                Build.VacSkip[key] = now + 20
+            if spot and Build.tp(spot.x, spot.y, live) then
+                task.wait(0.12)
+                if Drops.key(Drops.list, d) ~= nil then Move.visitDrop(d, function() return not live() end) end
+            end
+            if Drops.key(Drops.list, d) ~= nil and (d.n or 0) > 0 then
+                -- belum terambil: coba lagi sebentar, setelah 3x gagal ditunda lama
+                local tries = (Build.VacTry[d.uid] or 0) + 1
+                Build.VacTry[d.uid] = tries
+                Build.VacSkip[d.uid] = os.clock() + (tries >= 3 and 120 or tries)
             end
         end
     end
-    return n > 0
+    return true
+end
+
+-- Waktu pohon matang. Dirt matang 32 detik: kalau data game tidak terbaca / meleset,
+-- pakai hitungan sejak pohon pertama kali terlihat.
+function Build.readyAt(x, y, seed, idx, st)
+    Build.Seen[idx] = Build.Seen[idx] or st
+    local it = ItemDB[seed]
+    local grow = it and tonumber(it.grow)
+    local at = treeReadyAt(x, y, seed)
+    if not at then return Build.Seen[idx] + ((grow and grow > 0) and grow or Build.GrowSec) end
+    if not (grow and grow > 0) then at += Build.GrowSec end
+    if it and string.find(string.lower(tostring(it.name or "")), "dirt", 1, true) then
+        at = math.min(at, Build.Seen[idx] + Build.GrowSec)
+    end
+    return at
 end
 
 -- Pohon di lahan: daftar siap panen, jumlah masih tumbuh, detik tercepat
@@ -10370,14 +10416,10 @@ function Build.treeScan(P, seed)
     local st = workspace:GetServerTimeNow()
     for k = 1, P.K do
         local y = P.rows[k] - 1
-        for _, x in ipairs(P.cols[k]) do
+        for x = P.x0, P.x1 do
             local idx = y * P.W + x
-            if fgIdAt(x, y) == seed then
-                local at = treeReadyAt(x, y, seed)
-                if not at then
-                    Build.Seen[idx] = Build.Seen[idx] or st
-                    at = Build.Seen[idx] + Build.GrowSec
-                end
+            if y >= 0 and fgIdAt(x, y) == seed then
+                local at = Build.readyAt(x, y, seed, idx, st)
                 if st < at + 0.3 then
                     growing += 1
                     if not nextIn or at - st < nextIn then nextIn = at - st end
@@ -10392,36 +10434,69 @@ function Build.treeScan(P, seed)
     return ready, growing, nextIn
 end
 
-function Build.harvest(list, seed, live)
+-- Urutkan tile seperti ular: selesaikan 1 baris (y) dulu, arah baris itu TETAP
+-- sampai barisnya habis (tidak balik arah di tengah jalan).
+function Build.sweepOrder(list, key)
+    local s = playerState()
+    if not s or #list == 0 then return list end
+    local cur = Build.Lane[key]
+    local found = false
+    for _, t in ipairs(list) do
+        if cur and t.y == cur.y then found = true; break end
+    end
+    if not found then
+        local y, bd = nil, nil
+        for _, t in ipairs(list) do
+            local d = abs(t.y + 1 - s.y)
+            if not bd or d < bd then y, bd = t.y, d end
+        end
+        local lo, hi = math.huge, -math.huge
+        for _, t in ipairs(list) do
+            if t.y == y then lo, hi = math.min(lo, t.x), math.max(hi, t.x) end
+        end
+        cur = { y = y, dir = (abs(hi + 0.5 - s.x) < abs(lo + 0.5 - s.x)) and -1 or 1 }
+        Build.Lane[key] = cur
+    end
+    local row = {}
+    for _, t in ipairs(list) do
+        if t.y == cur.y then row[#row + 1] = t end
+    end
+    table.sort(row, function(a, b) return a.x * cur.dir < b.x * cur.dir end)
+    return row
+end
+
+-- Panen SEMUA pohon siap di 1 baris, lalu ambil hasilnya sebelum pindah baris
+function Build.harvest(list, seed, live, P)
     local R = punchReach() - 0.15
-    local done = 0
-    while live() and #list > 0 and done < 12 do
-        local s = playerState()
-        if not s then break end
-        table.sort(list, function(a, b) -- satu baris dulu, urut dari yang terdekat
-            local da = abs(a.x + 0.5 - s.x) + 6 * abs(a.y + 1 - s.y)
-            local db = abs(b.x + 0.5 - s.x) + 6 * abs(b.y + 1 - s.y)
-            return da < db
-        end)
-        local t = table.remove(list, 1)
-        local ok = false
-        if fgIdAt(t.x, t.y) == seed and Build.reach(t.x, t.y, R, false, live) then
-            for _ = 1, 20 do
-                if fgIdAt(t.x, t.y) ~= seed then ok = true; break end
+    local row = Build.sweepOrder(list, "panen")
+    if #row == 0 then return false end
+    for _, t in ipairs(row) do
+        if not live() then return true end
+        local ok = fgIdAt(t.x, t.y) ~= seed
+        if not ok and Build.reach(t.x, t.y, R, false, live) then
+            for _ = 1, 30 do
                 Build.Status = ("Panen (%d,%d)"):format(t.x, t.y)
                 local r = Build.punch(t.x, t.y, false, live)
                 if r == nil then break end
-                if r == "broke" then
+                if r == "broke" or fgIdAt(t.x, t.y) ~= seed then
                     ok = true
                     Build.Harvested += 1
                     break
                 end
             end
         end
-        if not ok then skipTile(Build.FieldSkip, t.idx, 5) end
-        done += 1
+        if not ok and live() then
+            -- gagal 3x (dikunci dll): tunda lama supaya tidak didatangi terus
+            local tries = (Build.VacTry[-t.idx] or 0) + 1
+            Build.VacTry[-t.idx] = tries
+            skipTile(Build.FieldSkip, t.idx, tries >= 3 and 600 or 5)
+        end
     end
-    return done > 0
+    if live() then
+        Drops.waitSpawn(row)
+        Build.vacuum(P, live, row[1].y)
+    end
+    return true
 end
 
 function Build.plantStep(P, seed, live)
@@ -10435,11 +10510,8 @@ function Build.plantStep(P, seed, live)
             end
         end
     end
-    local s = playerState()
-    if not s or #free == 0 or invCount(seed) <= 0 then return false end
-    table.sort(free, function(a, b)
-        return abs(a.x + 0.5 - s.x) + 6 * abs(a.y + 1 - s.y) < abs(b.x + 0.5 - s.x) + 6 * abs(b.y + 1 - s.y)
-    end)
+    if not playerState() or #free == 0 or invCount(seed) <= 0 then return false end
+    free = Build.sweepOrder(free, "tanam")
     local R = buildReach() - 0.15
     if not Build.reach(free[1].x, free[1].y, R, true, live) then
         skipTile(Build.FieldSkip, free[1].idx, 15)
@@ -10467,12 +10539,14 @@ function Build.putStep(P, k, live)
     local list = {}
     for _, t in ipairs(Build.missing(P, k)) do
         local it = ItemDB[fgIdAt(t.x, t.y)]
-        if not (it and it.kind == "seed") then list[#list + 1] = t end -- pohon jangan dirusak
+        if it and it.kind == "seed" then
+            skipTile(Build.Skip, t.idx, 10) -- pohon jangan dirusak
+        else
+            list[#list + 1] = t
+        end
     end
-    local s = playerState()
-    if not s or #list == 0 then waitAuto(300); return end
-    local dir = (s.x > (P.x0 + P.x1 + 1) / 2) and -1 or 1
-    table.sort(list, function(a, b) return a.x * dir < b.x * dir end)
+    if not playerState() or #list == 0 then waitAuto(100); return end
+    list = Build.sweepOrder(list, "pasang")
     local R = buildReach() - 0.15
     local first = list[1]
     if not Build.reach(first.x, first.y, R, true, live) then
@@ -10496,12 +10570,17 @@ function Build.putStep(P, k, live)
     waitAuto(State.PlaceMs)
 end
 
+-- Tugas dikunci sampai selesai supaya tidak mondar-mandir:
+--   "ambil"  : ambil semua drop (baris per baris) sampai habis / tas penuh
+--   "panen"  : panen semua pohon siap, lalu "ambil"
+--   "kerja"  : pecah celah -> tanam / pasang sampai block habis
 function Build.smartLoop(runId)
     local function live() return Build.Running and alive() and Build.RunId == runId end
     local seed = seedOfBlock(Build.BlockId)
     local o = { seed = seed, block = Build.BlockId, live = live }
-    local swept = 0
-    Build.VacSkip, Build.Seen, Build.TpFails = {}, {}, 0
+    local job, carved, waitFrom = "ambil", false, nil
+    local retries, checked = 0, false
+    Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     while live() do
         task.wait()
         local P = Build.plan()
@@ -10511,62 +10590,108 @@ function Build.smartLoop(runId)
         end
         Build.ActivePlan = P
         if Build.lavaStep(P, live) then continue end
-        if Build.autoDrop(P, live, o) then continue end
         if Build.Surface == nil then Build.Surface = Build.findSurface(P) end
+
+        if job == "ambil" then
+            Build.Phase = "Ambil drop"
+            if Build.vacuum(P, live) then continue end
+            job = "kerja"
+        end
+        local ready, growing, nextIn = Build.treeScan(P, seed)
+        if job == "panen" then
+            if #ready > 0 then
+                Build.Phase = ("Panen: %d pohon siap"):format(#ready)
+                Build.harvest(ready, seed, live, P)
+            else
+                job = "ambil"
+            end
+            continue
+        end
+
         local carve = Build.carveList(P)
         local info = landInfo(Build.BlockId, P, carve)
         Build.Info, Build.InfoAt = info, os.clock()
-
-        -- 1) ambil drop, 2) panen yang sudah jadi
-        Build.Phase = "Ambil drop"
-        if Build.vacuum(P, live) then continue end
-        local ready, growing, nextIn = Build.treeScan(P, seed)
-        if #ready > 0 then
-            Build.Phase = ("Panen: %d pohon siap"):format(#ready)
-            Build.harvest(ready, seed, live)
-            continue
-        end
-        -- 3) pecah celah
+        -- 1) pecah celah sampai selesai, baru ambil hasilnya
         if #carve > 0 then
             Build.Reserve = 0
             Build.Phase = ("Pecah: sisa %d tile"):format(#carve)
-            if Build.carveStep(P, carve, live) ~= "none" then continue end
+            if Build.carveStep(P, carve, live) ~= "none" then
+                carved, checked = true, false
+                continue
+            end
         end
-        -- 4) tanam / pasang
+        if carved then
+            carved, job = false, "ambil"
+            continue
+        end
+        -- 2) tanam / pasang
         local have = invCount(Build.BlockId)
         local seeds = seed and invCount(seed) or 0
         local k = Build.lowestMissing(P)
-        Build.Reserve = (seed and k and seeds == 0 and growing == 0 and info.need > have) and Build.RESERVE or 0
+        Build.Reserve = (seed and k and seeds == 0 and growing == 0 and #ready == 0 and info.need > have)
+            and Build.RESERVE or 0
         if k and seeds > 0 and info.need > have then
             Build.Phase = ("Tanam: punya %d seed"):format(seeds)
-            if Build.plantStep(P, seed, live) then continue end
+            if Build.plantStep(P, seed, live) then checked = false; continue end
         end
         if k and have > Build.Reserve then
             Build.Phase = ("Pasang: sisa %d tile, punya %d"):format(info.need, have)
             Build.putStep(P, k, live)
-        elseif growing > 0 then
-            Build.Phase = ("Menunggu %d pohon"):format(growing) .. (nextIn and (" (" .. waitText(nextIn) .. ")") or "")
-            waitAuto(500)
-        elseif k and seed and seeds == 0 and have > 0 then
+            checked = false
+            continue
+        end
+        -- 3) block habis: ambil dulu sisa drop yang tertinggal
+        if #Build.pendingDrops(P) > 0 then
+            job = "ambil"
+            continue
+        end
+        -- 4) panen sekaligus: tunggu semua matang (paling lama 40 detik)
+        if #ready > 0 or growing > 0 then
+            waitFrom = waitFrom or os.clock()
+            if #ready > 0 and (growing == 0 or os.clock() - waitFrom > 40) then
+                job, waitFrom, checked = "panen", nil, false
+            else
+                Build.Phase = ("Menunggu %d pohon"):format(growing) .. (nextIn and (" (" .. waitText(nextIn) .. ")") or "")
+                waitAuto(300)
+            end
+            continue
+        end
+        if k and seed and seeds == 0 and have > 0 then
             Build.Phase = "Cari seed (pasang-pecah)"
             Build.Reserve = 0
             if not Build.bootstrap(o) then waitAuto(1000) end
-        elseif not k and (info.need == 0 or swept >= 2) then
-            Build.stop("Dirt Farm selesai (" .. info.done .. " block"
-                .. (info.need > 0 and (", " .. info.need .. " tile tidak terjangkau") or "") .. ")")
+            checked = false
+        elseif k and info.need > 0 and retries >= 3 then
+            Build.Phase, Build.Status = "Menunggu dirt / seed", "Berikan dirt atau seed di area farm"
+            waitAuto(1000)
+            job = "ambil"
+        elseif (k or info.need > 0 or #carve > 0) and retries < 3 then
+            -- ada tile yang sempat dilewati: ulangi pengecekan dari awal
+            retries += 1
+            Build.Status = "Cek ulang tile yang terlewat"
+            table.clear(Build.Skip)
+            table.clear(Build.FieldSkip)
+            table.clear(BuildFail)
+            table.clear(BadEdge)
+            Reach = nil
+            waitAuto(800)
+        elseif not checked then
+            -- pengecekan terakhir: ambil semua drop yang tersisa
+            checked, job = true, "ambil"
+            table.clear(Build.VacSkip)
+            table.clear(Build.VacTry)
+        else
+            local note = ""
+            if info.need > 0 then note ..= (", %d tile belum terpasang"):format(info.need) end
+            if #carve > 0 then
+                note ..= (", %d tile belum terpecah, mis. (%d,%d)"):format(#carve, carve[1].x, carve[1].y)
+            end
+            Build.stop("Dirt Farm selesai (" .. info.done .. " block" .. note .. ")")
             if Build.ThenPabrik then
                 if not Pabrik.SeedId then Pabrik.SeedId = seed end
                 Pabrik.start()
             end
             break
-        elseif not k then -- ada yang dilewati: coba lagi
-            swept += 1
-            table.clear(Build.Skip)
-            table.clear(Build.VacSkip)
-            waitAuto(1000)
-        else
-            Build.Phase, Build.Status = "Menunggu dirt / seed", "Berikan dirt atau seed di area farm"
-            waitAuto(1000)
         end
     end
     releaseInput()
