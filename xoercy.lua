@@ -10381,13 +10381,67 @@ function Build.airClimb(live, edge, dir, sy, ny)
                     break
                 end
             end
-        elseif not p.grounded and vy >= 0 and p.y >= feet + 0.5 and now - releasedAt > 0.05
+        elseif vy >= 0 and p.y >= feet + 0.5 and now - releasedAt > 0.05
             and (p.x - edge) * dir <= -0.29 then
             AutoInput.jump, jumping, rose, pressAt = true, true, false, now
         end
         task.wait()
     end
     releaseInput()
+    return false
+end
+
+-- Nyalakan lompat udara hanya selama airClimb
+function Build.jumpTo(c, sy, ny, live)
+    local w = Refs.World
+    if not w then return false end
+    Build.AirJump = true
+    hookJammer()
+    if rawget(w, "jammerOn") ~= infJumpWrapper then
+        Build.AirJump = false
+        Build.Status = "Lompat udara tidak bisa diaktifkan (jammerOn tidak ada)"
+        return false
+    end
+    w.ghost = false -- harus menabrak block seperti main biasa
+    local edge = c.dir > 0 and c.inx or c.inx + 1
+    local ran, ok = pcall(Build.airClimb, live, edge, c.dir, sy, ny)
+    Build.AirJump = false
+    if not Misc.InfJump then unhookJammer() end
+    w.ghost = Misc.Ghost == true
+    releaseInput()
+    if not ran then error(ok, 0) end
+    return ok
+end
+
+-- Jatuh ke dasar lorong ujung (di bawah / di antara baris): lompat balik ke baris terdekat di atasnya
+function Build.recover(P, live)
+    local m = Build.margin()
+    local s = playerState()
+    if not P or m < 1 or not s or s.dead or not s.grounded then return false end
+    local sx, sy = floor(s.x), floor(s.y - 0.475)
+    local c
+    if sx < P.x0 + m then
+        c = { sx = P.x0 + m - 1, inx = P.x0 + m, dir = 1 }
+    elseif sx > P.x1 - m then
+        c = { sx = P.x1 - m + 1, inx = P.x1 - m, dir = -1 }
+    else
+        return false -- di dalam lahan: jalan biasa (A*) sudah bisa
+    end
+    local top = P.rows[1] - 1
+    local offRow = (sy - top) % 2 ~= 0
+    local under = sy > P.rows[P.K] - 1 and not openAt(c.inx, sy)
+    if not offRow and not under then return false end
+    for ny = sy - 1, math.max(0, sy - 20), -1 do
+        if not openAt(c.sx, ny) then return false end
+        if (ny - top) % 2 == 0 and openAt(c.inx, ny) then
+            Build.Status = ("Jatuh, lompat balik ke y %d"):format(ny + 1)
+            if not (solidAt(c.inx, ny + 1) or platformAt(c.inx, ny + 1)) then
+                if not placeBuild({ x = c.inx, y = ny + 1, idx = (ny + 1) * P.W + c.inx }, s) then return false end
+                if not waitAuto(math.max(State.PlaceMs, 300)) then return false end
+            end
+            return Build.jumpTo(c, sy, ny, live)
+        end
+    end
     return false
 end
 
@@ -10424,23 +10478,8 @@ function Build.stepRow(P, up, tx, live)
     releaseInput()
     if not waitAuto(120) then return false end
 
-    Build.AirJump = true
-    hookJammer()
-    if rawget(w, "jammerOn") ~= infJumpWrapper then
-        Build.AirJump = false
-        Build.Status = "Lompat udara tidak bisa diaktifkan (jammerOn tidak ada)"
-        return false
-    end
     Build.Status = (up and "Lompat naik ke y %d" or "Turun ke y %d"):format(ny + 1)
-    w.ghost = false -- harus menabrak block seperti main biasa
-    local edge = c.dir > 0 and c.inx or c.inx + 1
-    local ran, ok = pcall(Build.airClimb, live, edge, c.dir, sy, ny)
-    Build.AirJump = false
-    if not Misc.InfJump then unhookJammer() end
-    w.ghost = Misc.Ghost == true
-    releaseInput()
-    if not ran then error(ok, 0) end
-    if not ok then return false end
+    if not Build.jumpTo(c, sy, ny, live) then return false end
 
     -- berdiri dulu: kalau server menolak, karakter akan ditarik balik di sini
     if not waitAuto(Build.SettleMs or 300) then return false end
@@ -10538,7 +10577,6 @@ function Build.lift(P, tx, ty, live)
             if (sy - ty) % 2 ~= 0 then return false end -- bukan lorong baris
             if Build.stepRow(P, sy > ty, tx, live) then
                 fails = 0
-                Build.fixNearby(P, live) -- sekalian tambal yang bolong di sekitar
             else
                 fails += 1
                 if fails >= 4 then
@@ -10575,6 +10613,10 @@ function Build.tp(tx, ty, live)
     if not s or s.dead then return false end
     if s.grounded and floor(s.x) == tx and floor(s.y - 0.475) == ty then return true end
     local P = Build.ActivePlan
+    if Land.Picture and P and floor(s.y - 0.475) ~= ty and Build.recover(P, live) then
+        s = playerState()
+        if not s then return false end
+    end
     local sy = floor(s.y - 0.475)
     if Land.Picture and P and sy ~= ty and (sy - ty) % 2 == 0 then
         -- gagal naik: JANGAN dipaksa cari jalan lain (itu yang bikin turun lalu memutar)
@@ -10860,7 +10902,6 @@ function Build.putPass(P, k, live)
         if cur and placeBuild(t, cur) then
             skipTile(Build.Skip, t.idx, 1.5) -- tunggu server
             task.wait(math.max(State.PlaceMs, 140) / 1000) -- jeda penuh supaya tidak ditolak server
-            Build.fixNearby(P, live)
         else
             skipTile(Build.Skip, t.idx, 5) -- gagal pasang: lanjut tile lain dulu
         end
@@ -10869,21 +10910,94 @@ function Build.putPass(P, k, live)
     waitAuto(State.PlaceMs)
 end
 
--- Pasang 1 baris lalu SCAN ULANG. Baru boleh pindah baris kalau sudah penuh.
+-- Jalan 1 kali lurus dari ujung ke ujung baris k sambil pasang (dir 1 = ke kanan, -1 = ke kiri).
+-- Kecepatan jalan disamakan dengan jeda pasang supaya tidak perlu berhenti tiap block.
+function Build.walkPlace(P, k, dir, live)
+    local y, cols = P.rows[k], P.cols[k]
+    local n = #cols
+    if n == 0 then return false end
+    local R = buildReach() - 0.15
+    local first = dir > 0 and cols[1] or cols[n]
+    local endX = (dir > 0 and cols[n] or cols[1]) + 0.5
+    Build.Status = ("Ke ujung baris y %d"):format(y)
+    if not Build.reach(first, y, R, true, live) then return false end
+    local s, w = playerState(), Refs.World
+    if not s or not w then return false end
+    local cy = floor(s.y - 0.475)
+    local interval = math.max(State.PlaceMs, 140) / 1000
+    local oldScale = w.speedScale or 1
+    local slow = math.min(oldScale, math.clamp(0.8 / (interval * 7.2), 0.25, 0.8))
+    local sent, nextAt, lastX, movedAt = {}, 0, s.x, os.clock()
+    AutoInput.active = true
+    while live() do
+        s = playerState()
+        if not s or s.dead or (s.grounded and floor(s.y - 0.475) ~= cy) then break end
+        local now = os.clock()
+        local target, pending = nil, false
+        for i = 1, n do
+            local x = cols[dir > 0 and i or n + 1 - i]
+            local idx = y * P.W + x
+            if not sent[x] and not Build.done(x, y) and not skipped(Build.Skip, idx, now) then
+                local it = ItemDB[fgIdAt(x, y)]
+                if not (it and it.kind == "seed") then -- pohon jangan dirusak
+                    pending = true
+                    if stateReaches(s, x, y, R) and not overlapsPlayer(x, y, s) then
+                        target = { x = x, y = y, idx = idx }
+                        break
+                    end
+                end
+            end
+        end
+        if pending and invCount(Build.BlockId) <= (Build.Reserve or 0) then break end
+        if target and now >= nextAt then
+            if fgIdAt(target.x, y) ~= 0 then
+                releaseInput()
+                if not Build.open(target.x, y, live) then skipTile(Build.Skip, target.idx, 60) end
+                movedAt = os.clock()
+            else
+                if not placeBuild(target, s) then skipTile(Build.Skip, target.idx, 5) end
+                sent[target.x] = true
+                nextAt = now + interval
+            end
+        end
+        local arrived = (endX - s.x) * dir <= 0.3
+        -- tahan sebentar kalau tile yang belum terpasang hampir tertinggal di belakang
+        local hold = target ~= nil and (target.x + 0.5 - s.x) * dir < -(R - 1.4)
+        if arrived and not target then break end
+        if abs(s.x - lastX) > 0.08 or hold then lastX, movedAt = s.x, now end
+        local ahead = not s.grounded or Build.standable(floor(s.x + dir * 0.7), cy)
+        if now - movedAt > 0.8 or (not ahead and not target) then break end -- mentok / lantai bolong
+        local walk = not arrived and not hold and ahead
+        w.speedScale = pending and slow or math.min(oldScale, 0.8) -- cek ulang tanpa yang kosong: lebih cepat
+        AutoInput.left, AutoInput.right = walk and dir < 0, walk and dir > 0
+        if not frame() then break end
+    end
+    releaseInput()
+    w.speedScale = oldScale
+    return true
+end
+
+-- Pasang 1 baris: jalan sekali sambil pasang, lalu jalan sekali lagi ke ujung satunya untuk cek.
 function Build.putStep(P, k, live)
-    for _ = 1, 4 do
-        Build.fixNearby(P, live)
-        if #Build.missing(P, k) > 0 then Build.putPass(P, k, live) end
+    local s = playerState()
+    local cols = P.cols[k]
+    if not s or #cols == 0 then waitAuto(100); return end
+    local dir = (abs(cols[1] + 0.5 - s.x) <= abs(cols[#cols] + 0.5 - s.x)) and 1 or -1
+    for pass = 1, 2 do
+        if not live() then return end
+        Build.walkPlace(P, k, pass == 1 and dir or -dir, live)
         -- tunggu server; block yang ditolak akan hilang lagi dan terbaca kosong
         if not live() or not waitAuto(700) then return end
         local now = os.clock()
-        for _, x in ipairs(P.cols[k]) do
+        for _, x in ipairs(cols) do
             local idx = P.rows[k] * P.W + x
             local untilAt = Build.Skip[idx]
             if untilAt and untilAt - now <= 10 then Build.Skip[idx] = nil end
         end
-        if #Build.missing(P, k) == 0 or invCount(Build.BlockId) <= (Build.Reserve or 0) then return end
+        if invCount(Build.BlockId) <= (Build.Reserve or 0) then return end
     end
+    -- masih ada yang tidak terjangkau sambil jalan: datangi satu per satu
+    if #Build.missing(P, k) > 0 then Build.putPass(P, k, live) end
 end
 
 -- Jumlah block yang masih tergeletak di lahan
@@ -10912,7 +11026,7 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v15: naik dengan lompat", 5)
+    notify("Bangun Dirt Farm", "Logika v16: pasang sambil jalan", 5)
     while live() do
         task.wait()
         local P = Build.plan()
@@ -10921,6 +11035,7 @@ function Build.smartLoop(runId)
             break
         end
         Build.ActivePlan = P
+        if Land.Picture and Build.recover(P, live) then continue end
         if Build.lavaStep(P, live) then continue end
         if Build.Surface == nil then Build.Surface = Build.findSurface(P) end
 
