@@ -2688,12 +2688,15 @@ function Drops.observeTouches(seen)
     Drops.TouchBalances, Drops.seen = balances, seen
 end
 
+-- Item yang tidak pernah diambil / diurus script (1360 = Winter Gift)
+Drops.Ignore = { [1360] = true }
+
 function Drops.snapshot(list)
     local out = {}
     list = list or Drops.list
     if type(list) == "table" then
         for _, d in pairs(list) do
-            if Drops.record(d) then out[#out + 1] = d end
+            if Drops.record(d) and not Drops.Ignore[tonumber(d.id)] then out[#out + 1] = d end
         end
     end
     return out
@@ -10451,7 +10454,7 @@ function Build.smartLoop(runId)
     Build.BuryTry = {}
     Build.Sig, Build.SigAt, Build.RespawnTried = nil, os.clock(), {}
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v22: fix respawn berulang, pasang tile terakhir", 5)
+    notify("Bangun Dirt Farm", "Logika v23: abaikan drop Winter Gift", 5)
     while live() do
         task.wait()
         local P = Build.plan()
