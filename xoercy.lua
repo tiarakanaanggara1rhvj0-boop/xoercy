@@ -9837,7 +9837,7 @@ function Build.reach(x, y, R, placing, live)
     local spot = Build.spotFor(x, y, R, placing)
     if not spot or not Build.move(spot.x, spot.y, live) then return false end
     s = playerState()
-    return s ~= nil and s.grounded and stateReaches(s, x, y, R)
+    return s ~= nil and s.grounded and stateReaches(s, x, y, R) and not (placing and overlapsPlayer(x, y, s))
 end
 
 -- Drop ini masih perlu diambil? (di dalam lahan, tas belum penuh, tidak terkubur)
@@ -9986,6 +9986,7 @@ end
 -- stop = true: berhenti dulu saat mengerjakan (memukul). fail(t) = tile tidak terjangkau.
 function Build.glide(list, R, placing, stop, live, act, fail)
     local i, lastX, movedAt = 1, nil, os.clock()
+    local tries, tryAt = 0, 0
     while i <= #list and live() do
         local t = list[i]
         local s = playerState()
@@ -10009,11 +10010,15 @@ function Build.glide(list, R, placing, stop, live, act, fail)
             else
                 -- beda baris / ada celah / mentok: baru pindah posisi
                 releaseInput()
-                if not Build.reach(t.x, t.y, R, placing, live) then
+                if tryAt ~= i then tries, tryAt = 0, i end
+                tries += 1
+                -- maks 3x pindah untuk 1 tile, setelah itu dilewati
+                if tries > 3 or not Build.reach(t.x, t.y, R, placing, live) then
                     fail(t)
                     i += 1
                 end
                 lastX, movedAt = nil, os.clock()
+                if not frame() then break end -- WAJIB jeda: tanpa ini game bisa beku
             end
         end
     end
@@ -10067,7 +10072,7 @@ function Build.plantStep(P, seed, live, quota)
     if not playerState() or #free == 0 or quota <= 0 then return false end
     free = Build.sweepOrder(free, "tanam")
     while #free > quota do table.remove(free) end
-    Build.glide(free, buildReach() - 0.15, true, false, live, function(t)
+    Build.glide(free, buildReach() - 0.15, false, false, live, function(t)
         if invCount(seed) <= 0 then return false end
         if fgIdAt(t.x, t.y) ~= 0 then return true end
         sendSetTile("fg", t.x, t.y, seed)
@@ -10229,7 +10234,7 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v17: khusus Dirt Farm", 5)
+    notify("Bangun Dirt Farm", "Logika v18: fix beku saat tanam", 5)
     while live() do
         task.wait()
         local P = Build.plan()
