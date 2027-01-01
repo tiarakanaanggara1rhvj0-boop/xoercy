@@ -10360,8 +10360,8 @@ function Build.stepRow(P, up, tx, live)
     -- Di bawah 0.3 = kaki MASIH menapak, jadi ini lompatan biasa dari tanah (seperti main manual).
     local offsets = { 0.05, 0.18, -0.1, 0.25 }
     if Build.JumpAt then table.insert(offsets, 1, Build.JumpAt) end
-    for attempt = 1, 6 do
-        local c = sides[(attempt > 3 and #sides > 1) and 2 or 1]
+    for attempt = 1, 10 do
+        local c = sides[(attempt > 5 and #sides > 1) and 2 or 1]
         if not c or not live() then break end
         s = playerState()
         if not s or s.dead then return false end
@@ -10389,9 +10389,12 @@ function Build.stepRow(P, up, tx, live)
             local goLeft = (left and outward) or (not left and not outward)
             AutoInput.left, AutoInput.right = goLeft, not goLeft
         end
-        local t0, jumpAt, jumps, entering = os.clock(), 0, 0, false
-        local startY, peak = (playerState() or s).y, nil
-        peak = startY
+        -- Lompatan penuh naik ~3 tile (kelewat 1 tile, jatuhnya kencang, lubang masuk terlewat).
+        -- Jadi tombol dilepas lebih awal; tingginya dikalibrasi sendiri sampai puncak ~2.2 tile.
+        local releaseAt = up and (Build.CutRise or 1.3) or 0
+        local t0, jumpAt, jumps, entering, frames = os.clock(), 0, 0, false, 0
+        local startY = (playerState() or s).y
+        local peak = startY
         AutoInput.active = true
         while live() and os.clock() - t0 < 3.5 do
             local p = playerState()
@@ -10400,30 +10403,26 @@ function Build.stepRow(P, up, tx, live)
             local inRows = (left and nx >= c.inx) or (not left and nx <= c.inx)
             local now = os.clock()
             local off = left and (edge - p.x) or (p.x - edge) -- + = sudah di luar ujung
+            local rise = startY - p.y
             peak = math.min(peak, p.y)
+            frames += 1
             if p.grounded and py == ny and inRows and now - t0 > 0.15 then break end
             if p.grounded and jumps > 0 and now - jumpAt > 0.4 then break end
             if up then
-                if jumps > 0 and p.y <= top - 0.05 then entering = true end
+                -- badan sudah lolos dari ujung & sudah cukup naik: tahan arah MASUK terus,
+                -- badan menempel di sisi block dan langsung masuk begitu tingginya pas
+                if jumps > 0 and (p.y <= top + 0.02 or (off >= 0.3 and rise >= 1.2)) then entering = true end
                 if entering then
-                    -- sudah lebih tinggi dari lantai tujuan: belok masuk
-                    steerX(p, c.inx + 0.5, 0.08)
-                elseif off < 0.34 then
-                    hold(true) -- keluar sedikit saja, cukup supaya kepala lolos
+                    if inRows then steerX(p, c.inx + 0.5, 0.08) else hold(false) end
                 else
-                    AutoInput.left, AutoInput.right = false, false
+                    steerX(p, left and (edge - 0.36) or (edge + 0.36), 0.03)
                 end
                 if jumps == 0 then
                     if off >= offset and (p.grounded or off < 0.45) then
                         AutoInput.jump, jumps, jumpAt = true, 1, now
                     end
-                elseif AutoInput.jump then
-                    -- TAHAN terus (jangan dilepas saat kepala nempel atap), lepas kalau sudah cukup tinggi
-                    if p.y <= top - 0.55 or now - jumpAt > 0.6 then AutoInput.jump = false end
-                elseif jumps == 1 and not entering and not p.grounded and (p.vy or 0) > 0
-                    and now - jumpAt > 0.25 then
-                    -- punya sayap: lompatan kedua (game mengabaikan kalau tidak punya)
-                    AutoInput.jump, jumps, jumpAt = true, 2, now
+                elseif AutoInput.jump and (rise >= releaseAt or now - jumpAt > 0.6) then
+                    AutoInput.jump = false
                 end
             else
                 -- turun: keluar dari ujung, setelah lewat bawah baris asal baru belok masuk
@@ -10438,12 +10437,19 @@ function Build.stepRow(P, up, tx, live)
         releaseInput()
         local landed = playerState()
         if up and live() then
+            local high = startY - peak
             if landed and landed.grounded and floor(landed.y - 0.475) == ny then
                 Build.JumpAt = offset
             else
-                -- angka ini dipakai untuk menyetel kalau masih gagal
-                notify("Gagal naik", ("coba %d | titik %.2f | lompat %d | puncak %.2f tile")
-                    :format(attempt, offset, jumps, startY - peak), 4)
+                local fps = frames / math.max(os.clock() - t0, 0.05)
+                notify("Gagal naik", ("coba %d | puncak %.2f | lepas %.2f | titik %.2f | fps %d")
+                    :format(attempt, high, releaseAt, offset, math.floor(fps)), 4)
+                -- kalibrasi tinggi lompatan dari hasil barusan
+                if jumps > 0 and (high > 2.45 or high < 2.05) then
+                    local fix = math.clamp((2.2 - high) * 0.8, -0.7, 0.7)
+                    if abs(fix) < 0.15 then fix = fix < 0 and -0.15 or 0.15 end
+                    Build.CutRise = math.clamp(releaseAt + fix, 0.05, 2.6)
+                end
             end
         end
         releaseInput()
@@ -10850,7 +10856,7 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v10: lompat dari pinggir seperti video", 5)
+    notify("Bangun Dirt Farm", "Logika v11: tinggi lompat dikalibrasi", 5)
     while live() do
         task.wait()
         local P = Build.plan()
