@@ -3326,7 +3326,11 @@ local function isDownWrapper(...)
             if key == "jump" and Misc.UpHeld then return true end
         end
     end
-    if OrigIsDown then return OrigIsDown(...) end
+    if OrigIsDown then
+        local down = OrigIsDown(...)
+        if key and AutoInput.Raw then AutoInput.Raw[key] = down == true end -- untuk perekam gerakan
+        return down
+    end
     return false
 end
 
@@ -10549,6 +10553,76 @@ function Build.stepRow(P, up, tx, live)
     return false
 end
 
+-- REKAM GERAKAN: catat posisi, kecepatan & tombol tiap frame saat kamu main MANUAL.
+-- Hasilnya disalin ke clipboard dan disimpan ke file xoercy_rekaman.txt
+function Build.record(on)
+    if not on then
+        local r = Build.Rec
+        if not r then return end
+        Build.Rec = nil
+        r.conn:Disconnect()
+        local text = table.concat(r.lines, "\n")
+        local copied, saved = false, false
+        local clip = setclipboard or toclipboard
+        if type(clip) == "function" then copied = pcall(clip, text) end
+        if type(writefile) == "function" then saved = pcall(writefile, "xoercy_rekaman.txt", text) end
+        notify("Rekaman selesai", ("%d baris | %s | %s"):format(#r.lines,
+            copied and "SUDAH DISALIN, tinggal tempel" or "clipboard tidak bisa",
+            saved and "file xoercy_rekaman.txt" or "file tidak tersimpan"), 8)
+        return
+    end
+    if Build.Rec then return end
+    local w, s = Refs.World, playerState()
+    if not w or not s then notify("Rekam", "Masuk world dulu / tekan 'Hubungkan ke game'", 5); return end
+    if Build.Running then Build.stop("Dihentikan: merekam gerakan") end
+    local hooked = OrigIsDown ~= nil or AutoInput.bindMenu()
+    AutoInput.active, AutoInput.Raw = false, {}
+
+    local lines = { "XOERCY REKAM v1", ("world=%dx%d speedScale=%s tombol=%s"):format(w.w, w.h,
+        tostring(w.speedScale or 1), hooked and "terbaca" or "TIDAK terbaca") }
+    local fields = {}
+    for k, v in pairs(s) do
+        local t = type(v)
+        if t == "number" or t == "boolean" or t == "string" then fields[#fields + 1] = tostring(k) .. "=" .. tostring(v) end
+    end
+    table.sort(fields)
+    lines[#lines + 1] = "state: " .. table.concat(fields, " ")
+    -- peta sekitar karakter: # padat, . kosong, P karakter
+    local px, py = floor(s.x), floor(s.y - 0.475)
+    lines[#lines + 1] = ("peta x=%d..%d y=%d..%d"):format(px - 10, px + 10, py - 10, py + 3)
+    for y = py - 10, py + 3 do
+        local row = {}
+        for x = px - 10, px + 10 do
+            row[#row + 1] = (x == px and y == py) and "P" or (solidAt(x, y) and "#" or ".")
+        end
+        lines[#lines + 1] = table.concat(row)
+    end
+    lines[#lines + 1] = "t_ms,x,y,vx,vy,tanah,kiri,kanan,lompat"
+
+    local t0, prev = os.clock(), ""
+    local r = { lines = lines }
+    Build.Rec = r
+    r.conn = RunService.Heartbeat:Connect(function()
+        if Build.Rec ~= r then return end
+        local p = playerState()
+        if p then
+            local raw = AutoInput.Raw
+            local data = ("%.3f,%.3f,%.2f,%.2f,%d,%d,%d,%d"):format(p.x, p.y, p.vx or 0, p.vy or 0,
+                p.grounded and 1 or 0, raw.left and 1 or 0, raw.right and 1 or 0, raw.jump and 1 or 0)
+            if data ~= prev then -- diam tidak dicatat berulang
+                prev = data
+                lines[#lines + 1] = math.floor((os.clock() - t0) * 1000) .. "," .. data
+            end
+        end
+        if os.clock() - t0 > 40 or #lines > 1500 or not alive() then
+            Build.record(false)
+            if UI.RecordToggle then pcall(function() UI.RecordToggle:Set(false) end) end
+        end
+    end)
+    table.insert(Connections, r.conn)
+    notify("Rekam mulai", "Naik MANUAL 3-4 baris sekarang (maks 40 detik)", 6)
+end
+
 -- Naik / turun sampai baris ty, satu baris demi satu baris
 function Build.lift(P, tx, ty, live)
     local fails = 0
@@ -10938,7 +11012,7 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v13: ditarik per baris", 5)
+    notify("Bangun Dirt Farm", "Logika v14: perekam gerakan", 5)
     while live() do
         task.wait()
         local P = Build.plan()
@@ -14472,6 +14546,15 @@ do (function()
             Callback = function(on)
                 if on then Build.start() elseif Build.Running then Build.stop() end
             end,
+        })
+    end)
+
+    safe(function()
+        UI.RecordToggle = lCtl:Toggle({
+            Title = "Rekam gerakan (maks 40 detik)",
+            Desc = "Nyalakan, naik manual, lalu matikan. Hasilnya otomatis disalin",
+            Value = false,
+            Callback = function(on) Build.record(on) end,
         })
     end)
 
