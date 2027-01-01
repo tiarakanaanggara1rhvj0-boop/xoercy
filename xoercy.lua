@@ -9835,7 +9835,10 @@ end
 function Build.tp(tx, ty, live)
     if Build.walkRows(tx, ty, live) then return true end
     -- gagal naik / pindah: respawn ke pintu putih, lalu turun ke tujuan dari atas (A*, tanpa lompat udara)
-    if not Land.Picture or not live() or os.clock() < (Build.RespawnAt or 0) then return false end
+    Build.RespawnTried = Build.RespawnTried or {}
+    local key = tx .. "," .. ty
+    if not Land.Picture or not live() or Build.RespawnTried[key] or os.clock() < (Build.RespawnAt or 0) then return false end
+    Build.RespawnTried[key] = true
     Build.RespawnAt = os.clock() + 12
     notify("Dirt Farm", ("Tidak bisa ke (%d,%d), respawn dulu"):format(tx, ty), 4)
     if not Build.respawn(live, "Respawn, lalu turun dari atas") or not live() then return false end
@@ -9911,7 +9914,7 @@ function Build.vacuum(P, live, onlyY)
                 -- belum terambil: coba lagi sebentar, setelah 3x gagal ditunda lama
                 local tries = (Build.VacTry[d.uid] or 0) + 1
                 Build.VacTry[d.uid] = tries
-                Build.VacSkip[d.uid] = os.clock() + (tries >= 3 and 15 or 0.3)
+                Build.VacSkip[d.uid] = os.clock() + (tries >= 3 and 60 or 1)
                 if d.id ~= 112 and invCount(d.id) <= before then
                     -- 2x didatangi tapi tas tidak bertambah: anggap penuh, biarkan 60 detik
                     Build.Miss[d.id] = (Build.Miss[d.id] or 0) + 1
@@ -10355,18 +10358,6 @@ function Build.unstick()
     local x, y = floor(s.x), floor(s.y - 0.475)
     local work = table.concat({ State.Broken, State.Collected, Build.Placed, Build.Planted,
         Build.Harvested, Build.Dug }, ",")
-    if work ~= Build.Work or string.find(Build.Phase, "^Menunggu") then
-        Build.Work, Build.WorkAt = work, os.clock()
-    elseif os.clock() - (Build.WorkAt or os.clock()) >= 20 then
-        Build.WorkAt = os.clock()
-        notify("Dirt Farm", "20 detik tanpa hasil, respawn", 4)
-        Build.respawn(function() return Build.Running and alive() end, "Macet, respawn ke pintu putih")
-        table.clear(Build.Skip)
-        table.clear(BuildFail)
-        table.clear(BadEdge)
-        Reach, Build.Route, Build.TpFails = nil, nil, 0
-        return
-    end
     local sig = x .. "," .. y .. "," .. work
     if sig ~= Build.Sig or string.find(Build.Phase, "^Menunggu") then
         Build.Sig, Build.SigAt = sig, os.clock()
@@ -10406,6 +10397,44 @@ function Build.doNow(P, seed, live)
     end
 end
 
+-- Sisa sedikit tile: datangi, pasang langsung, cek hasilnya. Kalau gagal, sebutkan alasannya
+function Build.lastMile(P, k, live)
+    local t = Build.missing(P, k)[1]
+    if not t then return end
+    local function giveUp(why)
+        notify("Dirt Farm", ("Tile (%d,%d): %s"):format(t.x, t.y, why), 6)
+        Build.Status = why
+        skipTile(Build.Skip, t.idx, 30)
+    end
+    local id = fgIdAt(t.x, t.y)
+    local it = id ~= 0 and ItemDB[id]
+    if it and it.kind == "seed" then return giveUp("masih ada pohon di situ") end
+    local R = buildReach() - 0.1
+    local function ready()
+        local s = playerState()
+        return s and s.grounded and stateReaches(s, t.x, t.y, R) and not overlapsPlayer(t.x, t.y, s)
+    end
+    if not ready() then
+        local spot = Build.spotFor(t.x, t.y, R - 0.2, true)
+        if not spot then return giveUp("tidak ada tempat berdiri di dekatnya") end
+        Build.Status = ("Ke tile terakhir (%d,%d)"):format(t.x, t.y)
+        if not walkTo(spot.x, spot.y, 45, function() return not live() end) then Build.tp(spot.x, spot.y, live) end
+        if not live() then return end
+        if not ready() then return giveUp("belum bisa dijangkau") end
+    end
+    if id ~= 0 and not Build.open(t.x, t.y, live) then return giveUp("isinya tidak bisa dipecah") end
+    if not placeOk(t.x, t.y) then return giveUp("game tidak mengizinkan pasang di situ") end
+    sendSetTile("fg", t.x, t.y, Build.BlockId)
+    pcall(function() Refs.Inv:remove(Build.BlockId, 1) end)
+    waitAuto(900)
+    if Build.done(t.x, t.y) then
+        Build.Placed += 1
+        Build.Status = ("Terpasang (%d,%d)"):format(t.x, t.y)
+    else
+        giveUp("pemasangan ditolak server")
+    end
+end
+
 -- Tugas dikunci sampai selesai supaya tidak mondar-mandir:
 --   "ambil"  : ambil semua drop (baris per baris) sampai habis / tas penuh
 --   "panen"  : panen semua pohon siap, lalu "ambil"
@@ -10420,9 +10449,9 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     Build.BuryTry = {}
-    Build.Sig, Build.SigAt, Build.Work = nil, os.clock(), nil
+    Build.Sig, Build.SigAt, Build.RespawnTried = nil, os.clock(), {}
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v21: respawn kalau macet, selesaikan langsung", 5)
+    notify("Bangun Dirt Farm", "Logika v22: fix respawn berulang, pasang tile terakhir", 5)
     while live() do
         task.wait()
         local P = Build.plan()
@@ -10499,7 +10528,11 @@ function Build.smartLoop(runId)
         -- 2) selama punya block: pasang terus
         if k and have > Build.Reserve then
             Build.Phase = ("Pasang: sisa %d tile, punya %d"):format(info.need, have)
-            Build.putStep(P, k, live)
+            if info.need <= 5 then
+                Build.lastMile(P, k, live)
+            else
+                Build.putStep(P, k, live)
+            end
             checked, waitFrom = false, nil
             continue
         end
