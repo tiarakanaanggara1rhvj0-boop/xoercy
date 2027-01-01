@@ -10326,16 +10326,40 @@ function Build.tp(tx, ty, live)
     return walkTo(tx, ty, 30, cancel)
 end
 
-function Build.move(tx, ty, live)
-    if Build.tp(tx, ty, live) then return true end
-    local P = Build.ActivePlan
-    if not P or not live() then return false end
-    for k = 1, P.K do
-        if P.rows[k] - 1 == ty then
-            return Build.goLevel(P, k, live) and walkTo(tx, ty, 20, function() return not live() end)
-        end
+-- Respawn (keluar-masuk world) supaya muncul lagi di pintu atas
+function Build.respawn(live)
+    if os.clock() < (Build.RespawnAt or 0) then return false end
+    local home = Guard.worldName()
+    if home == "" then return false end
+    Build.Status = "Respawn ke pintu untuk pindah baris"
+    releaseInput()
+    Pabrik.Traveling = true
+    local ok, e = pcall(goWorld, home, nil)
+    local t0 = os.clock()
+    while ok and live() and os.clock() - t0 < 10 do
+        local s = playerState()
+        if s and not s.dead and s.grounded then break end
+        task.wait(0.2)
     end
-    return false
+    Pabrik.Traveling = false
+    Build.RespawnAt = os.clock() + 8
+    if Guard.worldName() ~= home then
+        Build.stop("Gagal masuk lagi ke " .. home .. (ok and "" or (": " .. tostring(e))))
+        return false
+    end
+    findTreeRefs() -- data pohon ikut dimuat ulang
+    Build.TpFails = 0
+    return true
+end
+
+-- Pindah ke tile TANPA memecah apa pun: teleport, jalan / turun lewat ujung yang kosong,
+-- kalau tetap tidak bisa (mis. harus naik): respawn lalu turun dari pintu.
+function Build.move(tx, ty, live)
+    if Build.tp(tx, ty, live) then return true end -- tp sudah mencoba jalan kaki juga
+    local s = playerState()
+    if not live() or not s or ty >= floor(s.y - 0.475) then return false end
+    if not Build.respawn(live) then return false end
+    return Build.tp(tx, ty, live)
 end
 
 -- Berada di posisi yang menjangkau tile
@@ -10355,6 +10379,7 @@ function Build.wantDrop(P, d, onlyY)
     if onlyY and y ~= onlyY then return false end
     if not d.uid or d.display or (d.n or 0) <= 0 or solidAt(x, y) or Build.nearSpot(d) then return false end
     if d.id ~= 112 and (invCount(d.id) >= 200 or Drops.room(d.id) == 0) then return false end -- tas penuh: biarkan dulu
+    if (Build.FullUntil[d.id] or 0) > os.clock() then return false end
     return (Build.VacSkip[d.uid] or 0) < os.clock()
 end
 
@@ -10390,6 +10415,7 @@ function Build.vacuum(P, live, onlyY)
         if Drops.key(Drops.list, d) ~= nil and Build.wantDrop(P, d, row) then
             local x, y = floor(d.x), floor(d.y)
             Build.Status = ("Ambil drop (%d,%d)"):format(x, y)
+            local before = invCount(d.id)
             local spot = Build.standable(x, y) and { x = x, y = y } or Build.spotFor(x, y, 1.2, false)
             if spot and Build.move(spot.x, spot.y, live) then
                 task.wait(0.12)
@@ -10400,6 +10426,15 @@ function Build.vacuum(P, live, onlyY)
                 local tries = (Build.VacTry[d.uid] or 0) + 1
                 Build.VacTry[d.uid] = tries
                 Build.VacSkip[d.uid] = os.clock() + (tries >= 3 and 120 or tries)
+                if d.id ~= 112 and invCount(d.id) <= before then
+                    -- 2x didatangi tapi tas tidak bertambah: anggap penuh, biarkan 60 detik
+                    Build.Miss[d.id] = (Build.Miss[d.id] or 0) + 1
+                    if Build.Miss[d.id] >= 2 then
+                        Build.Miss[d.id], Build.FullUntil[d.id] = 0, os.clock() + 60
+                    end
+                end
+            else
+                Build.Miss[d.id] = 0
             end
         end
     end
@@ -10592,13 +10627,6 @@ function Build.putStep(P, k, live)
     end
     if not playerState() or #list == 0 then waitAuto(100); return end
     list = Build.sweepOrder(list, "pasang")
-    -- Baris atas hanya terjangkau dari celah tepat di bawah / di atasnya. Naik dulu
-    -- lewat lubang sementara (dipecah lalu ditutup lagi), tidak bergantung teleport.
-    local _, _, sy = Build.here()
-    if k < P.K and sy and sy ~= P.rows[k] + 1 and sy ~= P.rows[k] - 1 then
-        Build.Status = ("Naik ke baris y %d"):format(P.rows[k])
-        if not Build.goLevel(P, k + 1, live) then Build.TpFails = 0 end -- gagal: coba teleport
-    end
     Build.glide(list, buildReach() - 0.15, true, false, live, function(t)
         if invCount(Build.BlockId) <= Build.Reserve then return false end
         if fgIdAt(t.x, t.y) ~= 0 and not Build.open(t.x, t.y, live) then
@@ -10641,8 +10669,9 @@ function Build.smartLoop(runId)
     local retries, checked = 0, false
     local bestNeed, reportAt = math.huge, 0
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
+    Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v4: naik per baris, tanam hanya kalau block habis", 5)
+    notify("Bangun Dirt Farm", "Logika v5: tanpa memecah block, naik lewat respawn", 5)
     while live() do
         task.wait()
         local P = Build.plan()
