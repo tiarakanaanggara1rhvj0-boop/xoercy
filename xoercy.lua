@@ -7881,6 +7881,15 @@ local function placeBuild(t, s)
         skipTile(Build.Skip, t.idx, 120)
         return false
     end
+    -- versi clean: kalau masih ada drop di tile ini, ambil dulu baru pasang
+    if Land.Picture and Build.FullUntil and Build.ActivePlan then
+        for _, d in ipairs(Drops.snapshot()) do
+            if inTile(t, d.x, d.y) and Build.wantDrop(Build.ActivePlan, d) then
+                skipTile(Build.Skip, t.idx, 1.5)
+                return false
+            end
+        end
+    end
     sendSetTile("fg", t.x, t.y, id)
     pcall(function() Refs.Inv:remove(id, 1) end)
     Build.Placed += 1
@@ -9843,7 +9852,9 @@ end
 -- Drop ini masih perlu diambil? (di dalam lahan, tas belum penuh, tidak terkubur)
 function Build.wantDrop(P, d, onlyY)
     local x, y = floor(d.x), floor(d.y)
-    if x < P.x0 or x > P.x1 or y < math.max(0, P.rows[1] - 1) or y > P.rows[P.K] + 1 then return false end
+    local w = Refs.World
+    if not w or x < 0 or y < 0 or x >= w.w or y >= w.h then return false end -- seluruh world
+    if d.armed == false and d.id ~= 112 then return false end
     if onlyY and y ~= onlyY then return false end
     if not d.uid or d.display or (d.n or 0) <= 0 or solidAt(x, y) or Build.nearSpot(d) then return false end
     if d.id ~= 112 and (invCount(d.id) >= 200 or Drops.room(d.id) == 0) then return false end -- tas penuh: biarkan dulu
@@ -10070,8 +10081,25 @@ function Build.plantStep(P, seed, live, quota)
     end
     quota = math.min(quota, invCount(seed))
     if not playerState() or #free == 0 or quota <= 0 then return false end
-    free = Build.sweepOrder(free, "tanam")
-    while #free > quota do table.remove(free) end
+    -- tanam di tempat karakter berada: baris terdekat, tile terdekat (tidak mengunci baris lama)
+    local s = playerState()
+    local feet = floor(s.y - 0.475)
+    local row, bd = nil, nil
+    for _, t in ipairs(free) do
+        local d = abs(t.y - feet) * 1000 + abs(t.x + 0.5 - s.x)
+        if not bd or d < bd then row, bd = t.y, d end
+    end
+    local near = {}
+    for _, t in ipairs(free) do
+        if t.y == row then near[#near + 1] = t end
+    end
+    table.sort(near, function(a, b) return abs(a.x + 0.5 - s.x) < abs(b.x + 0.5 - s.x) end)
+    while #near > quota do table.remove(near) end
+    table.sort(near, function(a, b) return a.x < b.x end)
+    if abs(near[#near].x + 0.5 - s.x) < abs(near[1].x + 0.5 - s.x) then
+        for i = 1, #near // 2 do near[i], near[#near + 1 - i] = near[#near + 1 - i], near[i] end
+    end
+    free = near
     Build.glide(free, buildReach() - 0.15, false, false, live, function(t)
         if invCount(seed) <= 0 then return false end
         if fgIdAt(t.x, t.y) ~= 0 then return true end
@@ -10220,6 +10248,90 @@ function Build.looseBlocks(P)
     return n
 end
 
+-- Drop yang terkubur di dalam block Dirt Farm
+function Build.buriedDrops(P)
+    local out = {}
+    for _, d in ipairs(Drops.snapshot()) do
+        local x, y = floor(d.x), floor(d.y)
+        if d.uid and not d.display and (d.n or 0) > 0 and (d.armed ~= false or d.id == 112)
+            and fgIdAt(x, y) == Build.BlockId and canBreak(Build.BlockId) and canWorkAt(x, y)
+            and (d.id == 112 or (invCount(d.id) < 200 and Drops.room(d.id) ~= 0))
+            and (Build.BuryTry[d.uid] or 0) < 3 then
+            out[#out + 1] = d
+        end
+    end
+    return out
+end
+
+-- Pecah block-nya dulu; drop diambil oleh vacuum, block dipasang lagi oleh putStep
+function Build.cleanBuried(P, live)
+    local d = Build.buriedDrops(P)[1]
+    if not d then return false end
+    local x, y = floor(d.x), floor(d.y)
+    Build.BuryTry[d.uid] = (Build.BuryTry[d.uid] or 0) + 1
+    Build.Status = ("Rapikan drop di dalam block (%d,%d)"):format(x, y)
+    if Build.reach(x, y, punchReach() - 0.15, false, live) and Build.open(x, y, live) then
+        Drops.waitSpawn({ { x = x, y = y } })
+        Build.VacSkip[d.uid], Build.VacTry[d.uid] = nil, nil
+    else
+        waitAuto(300)
+    end
+    return true
+end
+
+-- Respawn ke pintu putih (keluar lalu masuk lagi ke world yang sama)
+function Build.respawn(live, text)
+    local home = Guard.worldName()
+    if home == "" then return false end
+    Build.Status = text
+    releaseInput()
+    Pabrik.Traveling = true
+    pcall(goWorld, home, nil)
+    if live() and Guard.worldName() ~= home then pcall(goWorld, home, nil) end
+    local t0 = os.clock()
+    while live() and os.clock() - t0 < 10 do
+        local s = playerState()
+        if s and not s.dead and s.grounded then break end
+        task.wait(0.2)
+    end
+    Pabrik.Traveling = false
+    Land.Cache = nil
+    Build.Lane, Build.VacSkip, Build.VacTry, Build.BuryTry = {}, {}, {}, {}
+    return Guard.worldName() == home
+end
+
+-- Block & seed habis: tunggu di spawn, ambil otomatis begitu ada yang muncul di world
+function Build.waitSupply(P, seed, live)
+    while live() do
+        task.wait()
+        if invCount(Build.BlockId) > 0 or (seed and invCount(seed) > 0) then return true end
+        local s = playerState()
+        local best, bd = nil, nil
+        for _, d in ipairs(Drops.snapshot()) do
+            if s and (d.id == Build.BlockId or d.id == seed) and Build.wantDrop(P, d) then
+                local dist = abs(d.x - s.x) + abs(d.y - s.y) * 3
+                if not bd or dist < bd then best, bd = d, dist end
+            end
+        end
+        if best then
+            local x, y = floor(best.x), floor(best.y)
+            Build.Status = ("Ambil dirt / seed (%d,%d)"):format(x, y)
+            local spot = Build.standable(x, y) and { x = x, y = y } or Build.spotFor(x, y, 1.2, false)
+            if spot and Build.move(spot.x, spot.y, live) then
+                Move.visitDrop(best, function() return not live() end)
+            end
+            if Drops.key(Drops.list, best) ~= nil then
+                Build.VacSkip[best.uid] = os.clock() + 5
+                waitAuto(500)
+            end
+        elseif not Build.cleanBuried(P, live) then
+            Build.Status = "Menunggu dirt / seed di world"
+            waitAuto(1000)
+        end
+    end
+    return false
+end
+
 -- Tugas dikunci sampai selesai supaya tidak mondar-mandir:
 --   "ambil"  : ambil semua drop (baris per baris) sampai habis / tas penuh
 --   "panen"  : panen semua pohon siap, lalu "ambil"
@@ -10233,8 +10345,9 @@ function Build.smartLoop(runId)
     local bestNeed, reportAt = math.huge, 0
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
+    Build.BuryTry = {}
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v18: fix beku saat tanam", 5)
+    notify("Bangun Dirt Farm", "Logika v19: tanam di tempat, tanam 2x, mode clean, auto respawn", 5)
     while live() do
         task.wait()
         local P = Build.plan()
@@ -10250,6 +10363,7 @@ function Build.smartLoop(runId)
         if job == "ambil" then
             Build.Phase = "Ambil drop"
             if Build.vacuum(P, live) then continue end
+            if Build.cleanBuried(P, live) then continue end
             job = "kerja"
         end
         local ready, growing, nextIn = Build.treeScan(P, seed)
@@ -10300,6 +10414,11 @@ function Build.smartLoop(runId)
         local k = Build.lowestMissing(P)
         Build.Reserve = (seed and k and seeds == 0 and growing == 0 and #ready == 0 and info.need > have)
             and Build.RESERVE or 0
+        -- bersihkan dulu semua drop di world sebelum pasang / tanam
+        if #Build.pendingDrops(P) > 0 or #Build.buriedDrops(P) > 0 then
+            job = "ambil"
+            continue
+        end
         -- 2) selama punya block: pasang terus
         if k and have > Build.Reserve then
             Build.Phase = ("Pasang: sisa %d tile, punya %d"):format(info.need, have)
@@ -10315,7 +10434,9 @@ function Build.smartLoop(runId)
         -- 4) tanam HANYA kalau block benar-benar habis (atau tinggal membereskan pohon)
         local empty = have <= Build.Reserve or info.need == 0
         local deficit = info.need - have
-        local want = empty and (math.min(30, math.ceil(math.max(0, deficit) / yield)) - (#ready + growing)) or 0
+        -- 2x lipat (maks 60 pohon), dibatasi sisa muat tas (200) supaya hasil panen tidak tercecer
+        local goal = math.min(60, 2 * math.ceil(math.max(0, deficit) / yield), math.ceil(math.max(0, 200 - have) / yield))
+        local want = empty and (goal - (#ready + growing)) or 0
         if seed and seeds > 0 and want > 0 then
             Build.Phase = ("Tanam %d pohon (kurang %d block)"):format(math.min(want, seeds), deficit)
             if Build.plantStep(P, seed, live, want) then checked = false; continue end
@@ -10326,6 +10447,7 @@ function Build.smartLoop(runId)
             if #ready > 0 and (growing == 0 or os.clock() - waitFrom > 40) then
                 batch = { harvested = Build.Harvested, blocks = have + Build.looseBlocks(P) }
                 job, waitFrom, checked = "panen", nil, false
+                Build.Lane.panen = nil -- mulai panen dari baris terdekat
             else
                 Build.Phase = ("Menunggu %d pohon"):format(growing)
                 Build.Status = ("Menunggu %d pohon matang (%s)"):format(growing, nextIn and waitText(nextIn) or "-")
@@ -10339,9 +10461,10 @@ function Build.smartLoop(runId)
             if not Build.bootstrap(o) then waitAuto(1000) end
             checked = false
         elseif info.need > 0 and have <= 0 and seeds <= 0 then
-            Build.Phase, Build.Status = "Menunggu dirt / seed", "Berikan dirt atau seed di area farm"
-            waitAuto(1000)
-            job = "ambil"
+            Build.Phase = "Menunggu dirt / seed"
+            Build.respawn(live, "Dirt & seed habis, respawn ke pintu putih")
+            if live() then Build.waitSupply(Build.plan() or P, seed, live) end
+            job, checked, retries = "ambil", false, 0
         elseif (info.need > 0 or #carve > 0) and retries < 6 then
             -- masih ada yang belum beres: scan ulang dari awal, jangan tanam dulu
             retries += 1
@@ -10374,6 +10497,8 @@ function Build.smartLoop(runId)
             if #carve > 0 then
                 note = (", %d tile belum terpecah, mis. (%d,%d)"):format(#carve, carve[1].x, carve[1].y)
             end
+            Build.respawn(live, "Semua selesai, respawn ke pintu putih")
+            if not live() then break end
             Build.stop("Dirt Farm selesai (" .. info.done .. " block" .. note .. ")")
             if Build.ThenPabrik then
                 if not Pabrik.SeedId then Pabrik.SeedId = seed end
