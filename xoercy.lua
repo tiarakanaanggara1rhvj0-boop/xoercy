@@ -10326,12 +10326,24 @@ function Build.tp(tx, ty, live)
     return walkTo(tx, ty, 30, cancel)
 end
 
+function Build.move(tx, ty, live)
+    if Build.tp(tx, ty, live) then return true end
+    local P = Build.ActivePlan
+    if not P or not live() then return false end
+    for k = 1, P.K do
+        if P.rows[k] - 1 == ty then
+            return Build.goLevel(P, k, live) and walkTo(tx, ty, 20, function() return not live() end)
+        end
+    end
+    return false
+end
+
 -- Berada di posisi yang menjangkau tile
 function Build.reach(x, y, R, placing, live)
     local s = playerState()
     if s and s.grounded and stateReaches(s, x, y, R) and not (placing and overlapsPlayer(x, y, s)) then return true end
     local spot = Build.spotFor(x, y, R, placing)
-    if not spot or not Build.tp(spot.x, spot.y, live) then return false end
+    if not spot or not Build.move(spot.x, spot.y, live) then return false end
     s = playerState()
     return s ~= nil and s.grounded and stateReaches(s, x, y, R)
 end
@@ -10379,7 +10391,7 @@ function Build.vacuum(P, live, onlyY)
             local x, y = floor(d.x), floor(d.y)
             Build.Status = ("Ambil drop (%d,%d)"):format(x, y)
             local spot = Build.standable(x, y) and { x = x, y = y } or Build.spotFor(x, y, 1.2, false)
-            if spot and Build.tp(spot.x, spot.y, live) then
+            if spot and Build.move(spot.x, spot.y, live) then
                 task.wait(0.12)
                 if Drops.key(Drops.list, d) ~= nil then Move.visitDrop(d, function() return not live() end) end
             end
@@ -10580,6 +10592,13 @@ function Build.putStep(P, k, live)
     end
     if not playerState() or #list == 0 then waitAuto(100); return end
     list = Build.sweepOrder(list, "pasang")
+    -- Baris atas hanya terjangkau dari celah tepat di bawah / di atasnya. Naik dulu
+    -- lewat lubang sementara (dipecah lalu ditutup lagi), tidak bergantung teleport.
+    local _, _, sy = Build.here()
+    if k < P.K and sy and sy ~= P.rows[k] + 1 and sy ~= P.rows[k] - 1 then
+        Build.Status = ("Naik ke baris y %d"):format(P.rows[k])
+        if not Build.goLevel(P, k + 1, live) then Build.TpFails = 0 end -- gagal: coba teleport
+    end
     Build.glide(list, buildReach() - 0.15, true, false, live, function(t)
         if invCount(Build.BlockId) <= Build.Reserve then return false end
         if fgIdAt(t.x, t.y) ~= 0 and not Build.open(t.x, t.y, live) then
@@ -10590,6 +10609,8 @@ function Build.putStep(P, k, live)
         if cur and placeBuild(t, cur) then
             skipTile(Build.Skip, t.idx, 1.5) -- tunggu server
             task.wait(0.06)
+        else
+            skipTile(Build.Skip, t.idx, 5) -- gagal pasang: lanjut tile lain dulu
         end
         return true
     end, function(t) skipTile(Build.Skip, t.idx, 10) end)
@@ -10618,9 +10639,10 @@ function Build.smartLoop(runId)
     local o = { seed = seed, block = Build.BlockId, live = live }
     local job, carved, waitFrom = "ambil", false, nil
     local retries, checked = 0, false
+    local bestNeed, reportAt = math.huge, 0
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v3: pasang dulu, tanam seperlunya", 5)
+    notify("Bangun Dirt Farm", "Logika v4: naik per baris, tanam hanya kalau block habis", 5)
     while live() do
         task.wait()
         local P = Build.plan()
@@ -10651,6 +10673,13 @@ function Build.smartLoop(runId)
         local carve = Build.carveList(P)
         local info = landInfo(Build.BlockId, P, carve)
         Build.Info, Build.InfoAt = info, os.clock()
+        if info.need < bestNeed then bestNeed, retries = info.need, 0 end -- ada kemajuan
+        if os.clock() >= reportAt then -- laporan progres berkala
+            reportAt = os.clock() + 30
+            local low = Build.lowestMissing(P)
+            notify("Dirt Farm", ("Terpasang %d, kurang %d, belum dipecah %d%s"):format(info.done, info.need, #carve,
+                low and (", sekarang baris y " .. P.rows[low]) or ""), 5)
+        end
         -- 1) pecah celah sampai selesai, baru ambil hasilnya
         if #carve > 0 then
             Build.Reserve = 0
@@ -10690,15 +10719,16 @@ function Build.smartLoop(runId)
             job = "ambil"
             continue
         end
-        -- 4) tanam hanya sebanyak yang dibutuhkan
+        -- 4) tanam HANYA kalau block benar-benar habis (atau tinggal membereskan pohon)
+        local empty = have <= Build.Reserve or info.need == 0
         local deficit = info.need - have
-        local want = math.ceil(math.max(0, deficit) / yield) - (#ready + growing)
+        local want = empty and (math.ceil(math.max(0, deficit) / yield) - (#ready + growing)) or 0
         if seed and seeds > 0 and want > 0 then
             Build.Phase = ("Tanam %d pohon (kurang %d block)"):format(math.min(want, seeds), deficit)
             if Build.plantStep(P, seed, live, want) then checked = false; continue end
         end
         -- 5) panen sekaligus: tunggu semua matang (paling lama 40 detik)
-        if #ready > 0 or growing > 0 then
+        if empty and (#ready > 0 or growing > 0) then
             waitFrom = waitFrom or os.clock()
             if #ready > 0 and (growing == 0 or os.clock() - waitFrom > 40) then
                 batch = { harvested = Build.Harvested, blocks = have + Build.looseBlocks(P) }
@@ -10715,30 +10745,41 @@ function Build.smartLoop(runId)
             Build.Reserve = 0
             if not Build.bootstrap(o) then waitAuto(1000) end
             checked = false
-        elseif k and info.need > 0 and retries >= 3 then
+        elseif info.need > 0 and have <= 0 and seeds <= 0 then
             Build.Phase, Build.Status = "Menunggu dirt / seed", "Berikan dirt atau seed di area farm"
             waitAuto(1000)
             job = "ambil"
-        elseif (k or info.need > 0 or #carve > 0) and retries < 3 then
-            -- ada tile yang sempat dilewati: ulangi pengecekan dari awal
+        elseif (info.need > 0 or #carve > 0) and retries < 6 then
+            -- masih ada yang belum beres: scan ulang dari awal, jangan tanam dulu
             retries += 1
-            Build.Status = "Cek ulang tile yang terlewat"
+            Build.Status = ("Cek ulang: kurang %d tile (percobaan %d)"):format(info.need, retries)
             table.clear(Build.Skip)
             table.clear(Build.FieldSkip)
             table.clear(BuildFail)
             table.clear(BadEdge)
             Reach = nil
+            Build.TpFails = 0
             waitAuto(800)
         elseif not checked then
             -- pengecekan terakhir: ambil semua drop yang tersisa
             checked, job = true, "ambil"
             table.clear(Build.VacSkip)
             table.clear(Build.VacTry)
+        elseif info.need > 0 then
+            -- jangan pernah bilang "selesai" kalau masih ada yang kosong
+            local where = k
+            if not where then
+                table.clear(Build.Skip)
+                where = Build.lowestMissing(P)
+            end
+            local m = where and Build.missing(P, where)[1]
+            Build.stop(("Dirt Farm BELUM selesai, macet: kurang %d tile%s"):format(info.need,
+                m and (", mis. (%d,%d)"):format(m.x, m.y) or ""))
+            break
         else
             local note = ""
-            if info.need > 0 then note ..= (", %d tile belum terpasang"):format(info.need) end
             if #carve > 0 then
-                note ..= (", %d tile belum terpecah, mis. (%d,%d)"):format(#carve, carve[1].x, carve[1].y)
+                note = (", %d tile belum terpecah, mis. (%d,%d)"):format(#carve, carve[1].x, carve[1].y)
             end
             Build.stop("Dirt Farm selesai (" .. info.done .. " block" .. note .. ")")
             if Build.ThenPabrik then
