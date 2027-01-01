@@ -10340,10 +10340,59 @@ function Build.go(tx, ty, live)
     return walkTo(tx, ty, 30, function() return not live() end)
 end
 
--- Pindah TEPAT 1 baris (2 tile) dengan DIGESER pelan lewat ujung lahan (mode tembus block game):
--- geser keluar -> naik / turun 2 tile -> geser masuk -> matikan tembus -> berdiri dulu.
--- Hasil: true = sudah berdiri di baris tujuan
-function Build.stepRowInput(P, up, tx, live)
+-- NAIK / TURUN DENGAN LOMPAT (meniru rekaman manual): keluar dari ujung baris ke lorong kosong,
+-- lompat di udara sampai sedikit di atas block tujuan, lalu tekan ke arah baris -> mendarat di atasnya.
+-- Murni tombol gerak: tidak menulis posisi dan tidak tembus block. Meleset = lompat lagi di udara.
+--   edge = sisi block baris (x), dir = arah dari lorong ke baris, feet = tinggi kaki di tujuan
+function Build.airClimb(live, edge, dir, sy, ny)
+    local feet = ny + 1
+    local hover = edge - dir * 0.45 -- badan (lebar 0.6) tetap di luar block, tapi dekat
+    local t0, last = os.clock(), os.clock()
+    local jumping, rose, pressAt, releasedAt, fails = false, false, 0, 0, 0
+    releaseInput()
+    AutoInput.active = true
+    while live() and os.clock() - t0 < 8 do
+        local p = playerState()
+        if not p or p.dead then break end
+        local now = os.clock()
+        local dt = math.clamp(now - last, 1 / 60, 0.1)
+        last = now
+        local vy = p.vy or 0 -- negatif = naik
+        if p.grounded then
+            local row = floor(p.y - 0.475)
+            if row == ny and (p.x - edge) * dir > -0.3 then
+                releaseInput()
+                return true
+            end
+            if row ~= ny and row ~= sy then break end -- jatuh ke tempat lain
+        end
+        -- tekan ke arah baris hanya saat kaki di sekitar tinggi tujuan (tidak balik ke baris asal)
+        local near = p.y <= feet + 0.6 and p.y >= feet - 1.65
+        steerX(p, near and (edge + dir * 0.55) or hover, 0.1)
+        if jumping then
+            if vy < -1 then rose = true end
+            -- lepas tepat sebelum terlalu tinggi, supaya jatuhnya pelan dan pas di block
+            if (rose and (p.y + math.min(vy, 0) * dt <= feet - 0.3 or vy >= -0.5))
+                or now - pressAt > (rose and 0.6 or 0.25) then
+                AutoInput.jump, jumping, releasedAt = false, false, now
+                fails = rose and 0 or fails + 1
+                if fails >= 4 then
+                    Build.Status = "Lompat udara tidak jalan di world ini"
+                    break
+                end
+            end
+        elseif not p.grounded and vy >= 0 and p.y >= feet + 0.5 and now - releasedAt > 0.05
+            and (p.x - edge) * dir <= -0.29 then
+            AutoInput.jump, jumping, rose, pressAt = true, true, false, now
+        end
+        task.wait()
+    end
+    releaseInput()
+    return false
+end
+
+-- Pindah TEPAT 1 baris (2 tile) lewat ujung lahan dengan lompat. true = sudah berdiri di baris tujuan
+function Build.stepRow(P, up, tx, live)
     local m = Build.margin()
     local w = Refs.World
     local s = playerState()
@@ -10351,16 +10400,18 @@ function Build.stepRowInput(P, up, tx, live)
     local sy = floor(s.y - 0.475)
     local ny = up and sy - 2 or sy + 2
     if ny < 0 then return false end
-    local sides = {}
-    for _, c in ipairs({ { sx = P.x0 + m - 1, inx = P.x0 + m }, { sx = P.x1 - m + 1, inx = P.x1 - m } }) do
+    local best
+    for _, c in ipairs({ { sx = P.x0 + m - 1, inx = P.x0 + m, dir = 1 }, { sx = P.x1 - m + 1, inx = P.x1 - m, dir = -1 } }) do
         if openAt(c.sx, sy) and openAt(c.sx, ny) and openAt(c.sx, up and sy - 1 or sy + 1) and openAt(c.inx, ny) then
             c.cost = abs(s.x - c.sx - 0.5) -- ujung yang paling dekat
-            sides[#sides + 1] = c
+            if not best or c.cost < best.cost then best = c end
         end
     end
-    table.sort(sides, function(a, b) return a.cost < b.cost end)
-    local c = sides[1]
-    if not c then return false end
+    local c = best
+    if not c then
+        Build.Status = "Tidak ada lorong kosong di ujung baris untuk naik"
+        return false
+    end
 
     -- pijakan di ujung baris tujuan masih bolong: pasang dulu
     if not (solidAt(c.inx, ny + 1) or platformAt(c.inx, ny + 1)) then
@@ -10371,185 +10422,34 @@ function Build.stepRowInput(P, up, tx, live)
     end
     if not Build.go(c.inx, sy, live) then return false end
     releaseInput()
-    if not waitAuto(150) then return false end
+    if not waitAuto(120) then return false end
 
-    Build.Status = (up and "Naik 1 baris ke y %d" or "Turun 1 baris ke y %d"):format(ny + 1)
-    local oldScale = w.speedScale
-    local frames = 0
-
-    -- tekan tombol ke arah tujuan; kalau sudah dekat, ketuk-ketuk supaya tidak kebablasan
-    local function glideTo(gx, gy, tolX, tolY)
-        local t0 = os.clock()
-        while live() and os.clock() - t0 < 5 do
-            local p = playerState()
-            if not p or p.dead then return false end
-            w.ghost = true
-            local dx, dy = gx - p.x, gy - p.y
-            if abs(dx) <= tolX and abs(dy) <= tolY then releaseInput(); return true end
-            frames += 1
-            local tap = frames % 2 == 0
-            AutoInput.left = dx < -tolX and (abs(dx) > 0.5 or tap)
-            AutoInput.right = dx > tolX and (abs(dx) > 0.5 or tap)
-            AutoInput.jump = dy < -tolY and (abs(dy) > 0.5 or tap) -- ke atas
-            AutoInput.down = dy > tolY and (abs(dy) > 0.5 or tap)
-            if not frame() then return false end
-        end
-        releaseInput()
+    Build.AirJump = true
+    hookJammer()
+    if rawget(w, "jammerOn") ~= infJumpWrapper then
+        Build.AirJump = false
+        Build.Status = "Lompat udara tidak bisa diaktifkan (jammerOn tidak ada)"
         return false
     end
-
-    AutoInput.active = true
-    w.ghost = true
-    w.speedScale = Build.GlideSpeed or 0.5 -- pelan supaya diterima server
-    local top, endY = sy + 1, ny + 1 -- tinggi kaki: sekarang dan tujuan
-    local outX, inX = c.sx + 0.5, c.inx + 0.5
-    local ok = glideTo(outX, top - 0.12, 0.2, 0.12)
-        and glideTo(outX, endY - 0.12, 0.2, 0.12)
-        and glideTo(inX, endY - 0.12, 0.2, 0.12)
-    releaseInput()
-    -- tembus block SELALU dimatikan lagi, berhasil atau tidak
-    w.speedScale = oldScale or 1
+    Build.Status = (up and "Lompat naik ke y %d" or "Turun ke y %d"):format(ny + 1)
+    w.ghost = false -- harus menabrak block seperti main biasa
+    local edge = c.dir > 0 and c.inx or c.inx + 1
+    local ran, ok = pcall(Build.airClimb, live, edge, c.dir, sy, ny)
+    Build.AirJump = false
+    if not Misc.InfJump then unhookJammer() end
     w.ghost = Misc.Ghost == true
-    if not ok then
-        Build.Status = "Geser gagal (mode tembus tidak menggerakkan karakter)"
-        waitAuto(500)
-        return false
-    end
+    releaseInput()
+    if not ran then error(ok, 0) end
+    if not ok then return false end
 
     -- berdiri dulu: kalau server menolak, karakter akan ditarik balik di sini
-    if not waitAuto(Build.SettleMs or 500) then return false end
+    if not waitAuto(Build.SettleMs or 300) then return false end
     s = playerState()
-    if s and s.grounded and floor(s.y - 0.475) == ny then return true end
-    Build.GlideSpeed = math.max(0.25, (Build.GlideSpeed or 0.5) * 0.75)
-    Build.SettleMs = math.min(1500, (Build.SettleMs or 500) + 250)
-    notify("Naik ditarik balik", ("posisi y %.2f, tujuan %d, coba lebih pelan"):format(s and s.y or -1, ny + 1), 4)
-    return false
-end
-
--- Cari tabel posisi ASLI karakter: nilainya ditulis, lalu dicek apakah benar-benar berubah.
-function Build.body()
-    if Build.BodyRef and Build.BodyWorld == Refs.World then return Build.BodyRef end
-    if not Refs.State then return nil end
-    local list = {}
-    local function add(v)
-        if type(v) == "table" and type(rawget(v, "x")) == "number" and type(rawget(v, "y")) == "number" then
-            list[#list + 1] = v
-        end
+    if s and s.grounded and floor(s.y - 0.475) == ny then
+        return Build.go(c.inx, ny, live)
     end
-    local ok, s = pcall(Refs.State)
-    if ok then add(s) end
-    local all = (debug and debug.getupvalues) or getupvalues
-    if type(all) == "function" then
-        local got, ups = pcall(all, Refs.State)
-        if got and type(ups) == "table" then
-            for _, v in pairs(ups) do add(v) end
-        end
-    end
-    for _, t in ipairs(list) do
-        local before = playerState()
-        if not before then return nil end
-        local x0 = before.x
-        local want = x0 + ((x0 % 1 > 0.5) and -0.15 or 0.15) -- geser sedikit di tile yang sama
-        t.x, t.vx = want, 0
-        task.wait()
-        task.wait()
-        local after = playerState()
-        if after and abs(after.x - want) <= 0.05 then
-            Build.BodyRef, Build.BodyWorld = t, Refs.World
-            return t
-        end
-    end
-    return nil
-end
-
--- Tarik karakter sedikit demi sedikit ke (gx, gy). Tanpa tombol lompat / arah.
-function Build.pull(body, gx, gy, live)
-    local last, t0 = os.clock(), os.clock()
-    while live() and os.clock() - t0 < 8 do
-        local p = playerState()
-        if not p or p.dead then return false end
-        local now = os.clock()
-        local dt = math.clamp(now - last, 1 / 60, 0.1)
-        last = now
-        local dx, dy = gx - body.x, gy - body.y
-        local dist = math.sqrt(dx * dx + dy * dy)
-        local step = math.min((Build.PullSpeed or 3) * dt, 0.2) -- maks 0.2 tile per langkah
-        if dist <= step then
-            body.x, body.y, body.vx, body.vy = gx, gy, 0, 0
-            task.wait()
-            return true
-        end
-        body.x, body.y = body.x + dx / dist * step, body.y + dy / dist * step
-        body.vx, body.vy = 0, 0
-        task.wait()
-    end
-    return false
-end
-
--- Naik / turun TEPAT 1 baris (2 tile) dengan ditarik.
---   biasa : keluar ke ujung baris -> tegak lurus -> masuk (tidak menembus block sama sekali)
---   lurus : langsung ke atas / bawah di kolom yang sama (menembus 1 block)
-function Build.stepRow(P, up, tx, live)
-    local w = Refs.World
-    local s = playerState()
-    if not w or not s or s.dead or not s.grounded then return false end
-    local body = Build.body()
-    if not body then -- posisi tidak bisa ditulis di executor ini: pakai cara tombol
-        Build.Status = "Posisi tidak bisa ditarik, pakai mode tembus"
-        return Build.stepRowInput(P, up, tx, live)
-    end
-    s = playerState()
-    local m = Build.margin()
-    local sy = floor(s.y - 0.475)
-    local ny = up and sy - 2 or sy + 2
-    if ny < 0 then return false end
-    local function floored(x, y) return solidAt(x, y + 1) or platformAt(x, y + 1) end
-
-    local path, goalX
-    if Build.TarikLurus then
-        for _, x in ipairs({ floor(s.x), tx, P.x0 + m, P.x1 - m }) do
-            if x and openAt(x, ny) and floored(x, ny) and floored(x, sy) then goalX = x; break end
-        end
-        if not goalX or not Build.go(goalX, sy, live) then return false end
-        path = { { goalX + 0.5, ny + 0.98 } }
-    else
-        if m < 1 then return false end
-        local best
-        for _, c in ipairs({ { sx = P.x0 + m - 1, inx = P.x0 + m }, { sx = P.x1 - m + 1, inx = P.x1 - m } }) do
-            if openAt(c.sx, sy) and openAt(c.sx, ny) and openAt(c.sx, up and sy - 1 or sy + 1) and openAt(c.inx, ny) then
-                c.cost = abs(s.x - c.sx - 0.5)
-                if not best or c.cost < best.cost then best = c end
-            end
-        end
-        if not best then return false end
-        goalX = best.inx
-        -- pijakan tujuan masih bolong: pasang dulu
-        if not floored(goalX, ny) then
-            if not up or not Build.go(goalX, sy, live) then return false end
-            s = playerState()
-            if not s or not placeBuild({ x = goalX, y = ny + 1, idx = (ny + 1) * P.W + goalX }, s) then return false end
-            if not waitAuto(math.max(State.PlaceMs, 300)) then return false end
-        end
-        if not Build.go(goalX, sy, live) then return false end
-        path = { { best.sx + 0.5, sy + 0.98 }, { best.sx + 0.5, ny + 0.98 }, { goalX + 0.5, ny + 0.98 } }
-    end
-
-    Build.Status = (up and "Ditarik naik ke y %d" or "Ditarik turun ke y %d"):format(ny + 1)
-    releaseInput()
-    AutoInput.active = true
-    w.ghost = true -- gravitasi mati selama ditarik
-    local ok = true
-    for _, point in ipairs(path) do
-        if not Build.pull(body, point[1], point[2], live) then ok = false; break end
-    end
-    w.ghost = Misc.Ghost == true -- selalu dikembalikan
-
-    if not ok or not waitAuto(Build.SettleMs or 500) then return false end
-    s = playerState()
-    if s and s.grounded and floor(s.y - 0.475) == ny then return true end
-    Build.PullSpeed = math.max(1, (Build.PullSpeed or 3) * 0.7)
-    Build.SettleMs = math.min(1500, (Build.SettleMs or 500) + 250)
-    notify("Tarikan ditolak", ("posisi y %.2f, tujuan %d, coba lebih pelan"):format(s and s.y or -1, ny + 1), 4)
+    Build.SettleMs = math.min(1500, (Build.SettleMs or 300) + 250)
+    notify("Naik ditarik balik", ("posisi y %.2f, tujuan %d"):format(s and s.y or -1, ny + 1), 4)
     return false
 end
 
@@ -11012,7 +10912,7 @@ function Build.smartLoop(runId)
     Build.VacSkip, Build.VacTry, Build.Seen, Build.Lane, Build.TpFails = {}, {}, {}, {}, 0
     Build.FullUntil, Build.Miss, Build.RespawnAt = {}, {}, 0
     local yield, batch = 3, nil -- perkiraan block per pohon, dikoreksi dari hasil panen asli
-    notify("Bangun Dirt Farm", "Logika v14: perekam gerakan", 5)
+    notify("Bangun Dirt Farm", "Logika v15: naik dengan lompat", 5)
     while live() do
         task.wait()
         local P = Build.plan()
@@ -14555,15 +14455,6 @@ do (function()
             Desc = "Nyalakan, naik manual, lalu matikan. Hasilnya otomatis disalin",
             Value = false,
             Callback = function(on) Build.record(on) end,
-        })
-    end)
-
-    safe(function()
-        lCtl:Toggle({
-            Title = "Tarik lurus (tembus 1 block)",
-            Desc = "Mati: ditarik lewat ujung baris tanpa menembus. Nyala: langsung lurus ke atas / bawah",
-            Value = false,
-            Callback = function(on) Build.TarikLurus = on end,
         })
     end)
 
