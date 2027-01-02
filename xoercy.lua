@@ -10985,20 +10985,11 @@ function Build.clearStart()
             local foot = t.y == footRow and t.x >= floor(s.x - 0.3) and t.x <= floor(s.x + 0.2999)
             return foot, not foot or fallAfterBreak(s, t.x, footRow) ~= nil
         end
-        -- tile terbaik yang terjangkau dari posisi sekarang, ke arah mana saja
-        local function pick(s, open, maxY, wantFoot)
-            local best, bs = nil, nil
-            for _, t in ipairs(open) do
-                if t.y <= maxY and stateReaches(s, t.x, t.y, range()) then
-                    local foot, safe = footing(s, t)
-                    if safe and foot == wantFoot then
-                        local score = t.y * 100 + abs(t.x + 0.5 - s.x) + abs(t.y + 0.5 - s.y)
-                        if Build.isLava(fgIdAt(t.x, t.y)) then score -= 1e6 end
-                        if not bs or score < bs then best, bs = t, score end
-                    end
-                end
-            end
-            return best
+        local function usable(t)
+            local s = playerState()
+            if not s or not s.grounded or not stateReaches(s, t.x, t.y, range()) then return false end
+            local _, safe = footing(s, t)
+            return safe
         end
         local function hit(t)
             hits[t.key] = (hits[t.key] or 0) + 1
@@ -11031,13 +11022,17 @@ function Build.clearStart()
             return true
         end
 
+        local function walk(x, y)
+            local s = playerState()
+            if s and s.grounded and floor(s.x) == x and floor(s.y - 0.475) == y then return true end
+            return walkTo(x, y, 20, cancel)
+        end
+        local rowNow, dir, moves = nil, 1, {}
         while live() do
             task.wait()
             AutoInput.active = true
-            -- selalu scan SELURUH world
+            -- 1) scan SELURUH world
             local all = Build.clearScan({})
-            Build.Phase = ("Clear World: sisa %d block"):format(#all)
-            if UI.ClearStatus then pcall(function() UI.ClearStatus:SetDesc(Build.Phase .. "\n" .. tostring(Build.Status)) end) end
             if #all == 0 then
                 Build.ClearMaxY = nil
                 Build.clearPickup(live)
@@ -11047,6 +11042,17 @@ function Build.clearStart()
             end
             local s = playerState()
             if not s or s.dead or not s.grounded then task.wait(0.1) continue end
+
+            -- permukaan rata = baris pertama yang isinya minimal 80% dari baris terpadat
+            local count, most = {}, 0
+            for _, t in ipairs(all) do
+                count[t.y] = (count[t.y] or 0) + 1
+                most = math.max(most, count[t.y])
+            end
+            local flat = world.h
+            for y, n in pairs(count) do
+                if n >= most * 0.8 and y < flat then flat = y end
+            end
 
             local open = {}
             for _, t in ipairs(all) do
@@ -11059,52 +11065,81 @@ function Build.clearStart()
                 table.clear(fails)
                 table.clear(skip)
                 table.clear(hits)
+                table.clear(moves)
                 table.clear(BadEdge)
-                Reach = nil
+                Reach, rowNow = nil, nil
                 Build.Status = ("Scan ulang, sisa %d"):format(#all)
                 Build.ClearMaxY = nil
                 Build.clearPickup(live)
                 waitAuto(2000)
                 continue
             end
-            local top = open[1].y
-            Build.ClearMaxY = top + 3
 
-            -- 1) pukul yang terjangkau (segala arah), baris atas dulu
-            local t = pick(s, open, top + 1, false)
-            if t then hit(t) continue end
-            -- 2) ambil drop (item penuh di-trash dulu)
-            if Build.trashFull(function(id)
-                for _, d in ipairs(Drops.snapshot()) do
-                    if d.id == id and (d.n or 0) > 0 and floor(d.y) <= Build.ClearMaxY then return true end
-                end
-                return false
-            end, live) then
-                table.clear(Build.FullUntil)
-                continue
-            end
-            if #Build.pendingDrops(nil) > 0 then
-                task.wait(0.15)
+            -- 2) baris paling atas dulu, jadi yang menonjol diratakan sebelum lanjut
+            local top = open[1].y
+            Build.Phase = ("%s y %d, sisa %d block"):format(top < flat and "Ratakan" or "Sapu baris", top, #all)
+            if UI.ClearStatus then pcall(function() UI.ClearStatus:SetDesc(Build.Phase .. "\n" .. tostring(Build.Status)) end) end
+            if rowNow and rowNow ~= top then
+                -- baris selesai: ambil semua drop sebelum pindah
+                Build.ClearMaxY = rowNow + 2
+                task.wait(0.3)
                 Build.clearPickup(live)
+                rowNow = nil
                 continue
             end
-            -- 3) jalan ke baris paling atas (tanpa taruh block)
             local row = {}
             for _, v in ipairs(open) do
                 if v.y ~= top then break end
-                row[#row + 1] = v
+                row[#row + 1] = v -- sudah urut kiri -> kanan
             end
+            if not rowNow then
+                -- 3) lari ke ujung terdekat, arahnya dipegang sampai baris habis
+                rowNow = top
+                dir = abs(s.x - row[1].x - 0.5) <= abs(s.x - row[#row].x - 0.5) and 1 or -1
+                local first = dir > 0 and row[1] or row[#row]
+                Build.Status = ("Lari ke ujung %s (%d,%d)"):format(dir > 0 and "kiri" or "kanan", first.x, first.y)
+                if not (Build.standable(first.x, top - 1) and walk(first.x, top - 1)) then
+                    go(playerState() or s, { first }, false)
+                end
+                continue
+            end
+            if dir < 0 then
+                for i = 1, #row // 2 do row[i], row[#row + 1 - i] = row[#row + 1 - i], row[i] end
+            end
+
+            -- 4) break berurutan dari ujung ke ujung
+            local t = row[1]
+            Build.CW.Dir = dir
+            local below = t.y + 1
+            if below < world.h and Build.isLava(fgIdAt(t.x, below)) then
+                local lava = { x = t.x, y = below, key = below * world.w + t.x }
+                if (fails[lava.key] or 0) < 3 and usable(lava) then hit(lava) continue end
+            end
+            if usable(t) then hit(t) continue end
+            -- anti mondar-mandir: 8x pindah tanpa bisa memukul = tunda dulu
+            moves[t.key] = (moves[t.key] or 0) + 1
+            if moves[t.key] > 8 then
+                fails[t.key], moves[t.key] = 3, 0
+                continue
+            end
+            local back = t.x - dir
+            if Build.standable(back, t.y) and walk(back, t.y) and usable(t) then continue end
+            if live() and Build.standable(t.x, t.y - 1) and walk(t.x, t.y - 1) and usable(t) then continue end
+            if not live() then break end
+            s = playerState()
+            if not s or not s.grounded then continue end
+            if go(s, { t }, false) then continue end
+            -- ujungnya belum bisa didatangi: kerjakan yang terjangkau di baris ini
+            local other = nil
+            for _, v in ipairs(row) do
+                if usable(v) then other = v break end
+            end
+            if other then hit(other) continue end
             if go(s, row, false) then continue end
-            -- 4) tile lain yang terjangkau dari sini, pijakan paling akhir
-            t = pick(s, open, world.h, false) or pick(s, open, world.h, true)
-            if t then hit(t) continue end
-            -- 5) jalan ke tile mana saja
-            if go(s, open, false) then continue end
-            -- 6) benar-benar tidak ada jalan: baru boleh taruh pijakan (maks 2x per tile)
-            local target = open[1]
-            climbs[target.key] = (climbs[target.key] or 0) + 1
-            if climbs[target.key] <= 2 and go(s, row, true) then continue end
-            fail(target, "belum bisa dijangkau")
+            -- benar-benar tidak ada jalan: pijakan (maks 2x per tile)
+            climbs[t.key] = (climbs[t.key] or 0) + 1
+            if climbs[t.key] <= 2 and go(s, { t }, true) then continue end
+            fail(t, "belum bisa dijangkau")
         end
         Build.ClearMaxY = nil
         if live() then
