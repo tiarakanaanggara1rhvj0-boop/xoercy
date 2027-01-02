@@ -3975,7 +3975,11 @@ end
 -- ---------- Block pijakan ----------
 local function scaffoldId()
     local id, use
-    if Clear.Running then
+    if Build.Clearing then
+        for _, slot in ipairs(Refs.inventoryEntries()) do
+            if string.lower(itemName(slot.id)) == "dirt" then id, use = slot.id, true break end
+        end
+    elseif Clear.Running then
         id, use = Clear.ScaffoldId, Clear.UseBlock
     elseif Farmer.Running then
         id, use = Farmer.ScaffoldId, Farmer.UseBlock
@@ -10530,15 +10534,6 @@ function Build.smartLoop(runId)
             continue
         end
 
-        -- pohon matang langsung dipanen, tidak menunggu block habis
-        if #ready > 0 and seed and invCount(Build.BlockId) < 200 then
-            if not batch then
-                batch = { harvested = Build.Harvested, blocks = invCount(Build.BlockId) + Build.looseBlocks(P) }
-            end
-            Build.Phase = ("Panen: %d pohon siap"):format(#ready)
-            if Build.harvest(ready, seed, live, P) then checked, waitFrom = false, nil; continue end
-        end
-
         local carve = Build.carveList(P)
         local info = landInfo(Build.BlockId, P, carve)
         Build.Info, Build.InfoAt = info, os.clock()
@@ -10610,7 +10605,8 @@ function Build.smartLoop(runId)
         -- 5) panen sekaligus: tunggu semua matang (paling lama 40 detik)
         if empty and (#ready > 0 or growing > 0) then
             waitFrom = waitFrom or os.clock()
-            if #ready > 0 and (growing == 0 or os.clock() - waitFrom > 40) then
+            -- block sudah habis: pohon yang matang langsung dipanen
+            if #ready > 0 then
                 batch = { harvested = Build.Harvested, blocks = have + Build.looseBlocks(P) }
                 job, waitFrom, checked = "panen", nil, false
                 Build.Lane.panen = nil -- mulai panen dari baris terdekat
@@ -10994,14 +10990,40 @@ function Build.clearStart()
         --   1) di baris yang sama, tepat di belakang (pukul yang di depan)
         --   2) di atas tile itu (awal baris: pukul 1x ke bawah, lalu turun)
         --   3) cadangan: tempat mana saja yang menjangkau
+        local function usable(t)
+            local s = playerState()
+            if not s or not reaches(t.x, t.y) then return false end
+            local footRow = floor(s.y + 0.01)
+            local support = t.y == footRow and t.x >= floor(s.x - 0.3) and t.x <= floor(s.x + 0.2999)
+            return not support or fallAfterBreak(s, t.x, footRow) ~= nil
+        end
+        -- A* ke tempat mana saja yang menjangkau tile, boleh menaruh block pijakan
+        local function climbTo(t)
+            local w = Refs.World
+            for _ = 1, 6 do
+                if not live() then return false end
+                if usable(t) then return true end
+                local s = playerState()
+                if not s or s.dead then return false end
+                local sx, sy = startNode(s)
+                Build.Status = ("Cari pijakan ke (%d,%d)"):format(t.x, t.y)
+                local path = astar(sx, sy, { [t.y * w.w + t.x] = true }, t.x, t.y, range() - 0.1, true)
+                if not path or #path == 0 then break end
+                followPath(path, cancel)
+                releaseInput()
+                waitAuto(200)
+            end
+            return usable(t)
+        end
         local function position(t, dir)
             local back = t.x - dir
-            if Build.standable(back, t.y) and walk(back, t.y) and reaches(t.x, t.y) then return true end
-            if live() and Build.standable(t.x, t.y - 1) and walk(t.x, t.y - 1) and reaches(t.x, t.y) then return true end
+            if Build.standable(back, t.y) and walk(back, t.y) and usable(t) then return true end
+            if live() and Build.standable(t.x, t.y - 1) and walk(t.x, t.y - 1) and usable(t) then return true end
             if not live() then return false end
-            if reaches(t.x, t.y) then return true end
+            if usable(t) then return true end
             local spot = Build.spotFor(t.x, t.y, range() - 0.1, false)
-            return spot ~= nil and walk(spot.x, spot.y) and reaches(t.x, t.y)
+            if spot and walk(spot.x, spot.y) and usable(t) then return true end
+            return climbTo(t)
         end
 
         Build.VacSkip, Build.VacTry, Build.DropTries, Build.Unreach = {}, {}, {}, {}
@@ -11074,6 +11096,21 @@ function Build.clearStart()
         end
         if live() then
             local left = Build.clearScan({})
+            local other, names = {}, {}
+            for y = 0, world.h - 1 do
+                for x = 0, world.w - 1 do
+                    local id = fgIdAt(x, y)
+                    if id ~= 0 and canBreak(id) and not Build.clearMatch(id, "fg") then
+                        local name = itemName(id)
+                        if not other[name] then names[#names + 1] = name end
+                        other[name] = (other[name] or 0) + 1
+                    end
+                end
+            end
+            if #names > 0 then
+                for i, name in ipairs(names) do names[i] = name .. " x" .. other[name] end
+                notify("Clear World: tidak ikut dipecah", table.concat(names, ", "), 20)
+            end
             notify("Clear World", #left == 0 and "Selesai, world bersih"
                 or ("Berhenti: %d block tidak terjangkau, mis. (%d,%d)"):format(#left, left[1].x, left[1].y), 15)
         end
