@@ -3990,6 +3990,8 @@ end
 
 -- Boleh taruh block di sini? (kosong + izin bangun)
 local function placeOk(x, y)
+    local sp = Build.Clearing and Refs.World and Refs.World.spawn
+    if sp and abs(sp.X - x) <= 3 and abs(sp.Y - y) <= 3 then return false end
     local w = Refs.World
     if not w or x < 0 or y < 0 or x >= w.w or y >= w.h then return false end
     if fgIdAt(x, y) ~= 0 then return false end
@@ -9903,6 +9905,7 @@ function Build.wantDrop(P, d, onlyY)
     local w = Refs.World
     if not w or x < 0 or y < 0 or x >= w.w or y >= w.h then return false end -- seluruh world
     if Build.stashed(x, y) then return false end
+    if Build.Clearing and Build.ClearMaxY and y > Build.ClearMaxY then return false end
     if d.armed == false and d.id ~= 112 then return false end
     if onlyY and y ~= onlyY then return false end
     if not d.uid or d.display or (d.n or 0) <= 0 or solidAt(x, y) or Build.nearSpot(d) then return false end
@@ -10969,131 +10972,141 @@ function Build.clearStart()
             local s = playerState()
             return s ~= nil and stateReaches(s, x, y, range())
         end
-        local function clearTile(t)
-            if not canWorkAt(t.x, t.y) then return fail(t, "tidak boleh dipecah") end
-            for _ = 1, 40 do
-                local layer = fgIdAt(t.x, t.y) ~= 0 and "fg" or "bg"
-                if not Build.clearMatch(tileAt(layer, t.x, t.y), layer) then return end -- benar benar hancur
-                if not live() or not reaches(t.x, t.y) then return end
-                Build.cwBurst(t, live, range(), skip, world)
-            end
-            fail(t, "tidak hancur setelah 40 pukulan")
-        end
-        local function standingAt(x, y)
-            local s = playerState()
-            return s ~= nil and s.grounded and floor(s.x) == x and floor(s.y - 0.475) == y
-        end
-        local function walk(x, y)
-            return standingAt(x, y) or walkTo(x, y, 20, cancel)
-        end
-        -- Posisi rapi untuk memukul t:
-        --   1) di baris yang sama, tepat di belakang (pukul yang di depan)
-        --   2) di atas tile itu (awal baris: pukul 1x ke bawah, lalu turun)
-        --   3) cadangan: tempat mana saja yang menjangkau
-        local function usable(t)
-            local s = playerState()
-            if not s or not reaches(t.x, t.y) then return false end
-            local footRow = floor(s.y + 0.01)
-            local support = t.y == footRow and t.x >= floor(s.x - 0.3) and t.x <= floor(s.x + 0.2999)
-            return not support or fallAfterBreak(s, t.x, footRow) ~= nil
-        end
-        -- A* ke tempat mana saja yang menjangkau tile, boleh menaruh block pijakan
-        local function climbTo(t)
-            local w = Refs.World
-            for _ = 1, 6 do
-                if not live() then return false end
-                if usable(t) then return true end
-                local s = playerState()
-                if not s or s.dead then return false end
-                local sx, sy = startNode(s)
-                Build.Status = ("Cari pijakan ke (%d,%d)"):format(t.x, t.y)
-                local path = astar(sx, sy, { [t.y * w.w + t.x] = true }, t.x, t.y, range() - 0.1, true)
-                if not path or #path == 0 then break end
-                followPath(path, cancel)
-                releaseInput()
-                waitAuto(200)
-            end
-            return usable(t)
-        end
-        local function position(t, dir)
-            local back = t.x - dir
-            if Build.standable(back, t.y) and walk(back, t.y) and usable(t) then return true end
-            if live() and Build.standable(t.x, t.y - 1) and walk(t.x, t.y - 1) and usable(t) then return true end
-            if not live() then return false end
-            if usable(t) then return true end
-            local spot = Build.spotFor(t.x, t.y, range() - 0.1, false)
-            if spot and walk(spot.x, spot.y) and usable(t) then return true end
-            return climbTo(t)
-        end
-
         Build.VacSkip, Build.VacTry, Build.DropTries, Build.Unreach = {}, {}, {}, {}
         Build.Miss, Build.FullUntil, Build.Lane = {}, {}, {}
+        Build.ClearMaxY = nil
         Build.stashFile(false)
-        local lastRow, stagnant, lastLeft = nil, 0, math.huge
+        local hits, climbs, stagnant, lastLeft = {}, {}, 0, math.huge
+        local moveFails = 0
+
+        -- tile di bawah kaki? kedua = aman dipecah
+        local function footing(s, t)
+            local footRow = floor(s.y + 0.01)
+            local foot = t.y == footRow and t.x >= floor(s.x - 0.3) and t.x <= floor(s.x + 0.2999)
+            return foot, not foot or fallAfterBreak(s, t.x, footRow) ~= nil
+        end
+        -- tile terbaik yang terjangkau dari posisi sekarang, ke arah mana saja
+        local function pick(s, open, maxY, wantFoot)
+            local best, bs = nil, nil
+            for _, t in ipairs(open) do
+                if t.y <= maxY and stateReaches(s, t.x, t.y, range()) then
+                    local foot, safe = footing(s, t)
+                    if safe and foot == wantFoot then
+                        local score = t.y * 100 + abs(t.x + 0.5 - s.x) + abs(t.y + 0.5 - s.y)
+                        if Build.isLava(fgIdAt(t.x, t.y)) then score -= 1e6 end
+                        if not bs or score < bs then best, bs = t, score end
+                    end
+                end
+            end
+            return best
+        end
+        local function hit(t)
+            hits[t.key] = (hits[t.key] or 0) + 1
+            if hits[t.key] > 40 then
+                fails[t.key], hits[t.key] = 3, 0
+                Build.Status = ("(%d,%d) tidak hancur, dicoba lagi nanti"):format(t.x, t.y)
+                return
+            end
+            Build.Status = ("Break (%d,%d)"):format(t.x, t.y)
+            Build.cwBurst(t, live, range(), skip, world)
+        end
+        -- cari tempat berdiri yang menjangkau salah satu tile, lalu jalan ke sana
+        local function go(s, list, useBlock)
+            if #list == 0 then return false end
+            local goals = {}
+            for _, t in ipairs(list) do goals[t.key] = true end
+            local sx, sy = startNode(s)
+            local path = astar(sx, sy, goals, list[1].x, list[1].y, range() - 0.1, useBlock)
+            if not path or #path == 0 or not live() then return false end
+            Build.Status = (useBlock and "Naik pakai pijakan ke (%d,%d)" or "Jalan ke (%d,%d)"):format(list[1].x, list[1].y)
+            local ok = followPath(path, cancel)
+            releaseInput()
+            if not ok and live() then
+                moveFails = (moveFails or 0) + 1
+                if moveFails >= 4 then fail(list[1], "jalan gagal terus"); moveFails = 0 end
+                waitAuto(200)
+            else
+                moveFails = 0
+            end
+            return true
+        end
+
         while live() do
             task.wait()
             AutoInput.active = true
-            -- selalu scan SELURUH world, termasuk tile yang tadi gagal
+            -- selalu scan SELURUH world
             local all = Build.clearScan({})
             Build.Phase = ("Clear World: sisa %d block"):format(#all)
             if UI.ClearStatus then pcall(function() UI.ClearStatus:SetDesc(Build.Phase .. "\n" .. tostring(Build.Status)) end) end
             if #all == 0 then
+                Build.ClearMaxY = nil
                 Build.clearPickup(live)
-                task.wait(1.5) -- scan konfirmasi (data world bisa terlambat)
+                task.wait(1.5) -- scan konfirmasi
                 if #Build.clearScan({}) == 0 then break end
                 continue
             end
             local s = playerState()
             if not s or s.dead or not s.grounded then task.wait(0.1) continue end
 
-            -- target: baris paling atas yang belum ditunda (all sudah urut y lalu x)
-            local row, first, last = nil, nil, nil
+            local open = {}
             for _, t in ipairs(all) do
-                if (fails[t.key] or 0) < 3 then
-                    if not row then row, first = t.y, t end
-                    if t.y ~= row then break end
-                    last = t
-                end
+                if (fails[t.key] or 0) < 3 and canWorkAt(t.x, t.y) then open[#open + 1] = t end
             end
-            if not row then
-                -- semua sisa sudah gagal 3x: mulai putaran baru, jangan ditinggal
+            if #open == 0 then
                 stagnant = (#all < lastLeft) and 0 or stagnant + 1
                 lastLeft = #all
-                if stagnant >= 10 then break end
+                if stagnant >= 5 then break end
                 table.clear(fails)
                 table.clear(skip)
-                table.clear(BuildFail)
+                table.clear(hits)
                 table.clear(BadEdge)
-                Reach, sweep.row = nil, nil
+                Reach = nil
                 Build.Status = ("Scan ulang, sisa %d"):format(#all)
+                Build.ClearMaxY = nil
                 Build.clearPickup(live)
                 waitAuto(2000)
                 continue
             end
-            if lastRow and row ~= lastRow then
-                Build.clearPickup(live)
-                lastRow = row
-                continue -- posisi berubah: scan ulang
-            end
-            lastRow = row
+            local top = open[1].y
+            Build.ClearMaxY = top + 3
 
-            local dir = Build.snakeDir(sweep, row, first.x, last.x, s)
-            local t = dir > 0 and first or last
-
-            Build.Status = ("Baris y %d %s: tile (%d,%d)"):format(row, dir > 0 and "kiri -> kanan" or "kanan -> kiri", t.x, t.y)
-            Build.CW.Dir = dir
-            if not position(t, dir) then
-                if live() then fail(t, "belum bisa dijangkau") end
+            -- 1) pukul yang terjangkau (segala arah), baris atas dulu
+            local t = pick(s, open, top + 1, false)
+            if t then hit(t) continue end
+            -- 2) ambil drop (item penuh di-trash dulu)
+            if Build.trashFull(function(id)
+                for _, d in ipairs(Drops.snapshot()) do
+                    if d.id == id and (d.n or 0) > 0 and floor(d.y) <= Build.ClearMaxY then return true end
+                end
+                return false
+            end, live) then
+                table.clear(Build.FullUntil)
                 continue
             end
-            -- lava tepat di bawah tile ini dipecah dulu supaya tidak jatuh ke lava
-            local below = t.y + 1
-            if below < world.h and Build.isLava(fgIdAt(t.x, below)) and reaches(t.x, below) then
-                local key = below * world.w + t.x
-                if (skip[key] or 0) <= os.clock() then clearTile({ x = t.x, y = below, key = key }) end
+            if #Build.pendingDrops(nil) > 0 then
+                task.wait(0.15)
+                Build.clearPickup(live)
+                continue
             end
-            clearTile(t)
+            -- 3) jalan ke baris paling atas (tanpa taruh block)
+            local row = {}
+            for _, v in ipairs(open) do
+                if v.y ~= top then break end
+                row[#row + 1] = v
+            end
+            if go(s, row, false) then continue end
+            -- 4) tile lain yang terjangkau dari sini, pijakan paling akhir
+            t = pick(s, open, world.h, false) or pick(s, open, world.h, true)
+            if t then hit(t) continue end
+            -- 5) jalan ke tile mana saja
+            if go(s, open, false) then continue end
+            -- 6) benar-benar tidak ada jalan: baru boleh taruh pijakan (maks 2x per tile)
+            local target = open[1]
+            climbs[target.key] = (climbs[target.key] or 0) + 1
+            if climbs[target.key] <= 2 and go(s, row, true) then continue end
+            fail(target, "belum bisa dijangkau")
         end
+        Build.ClearMaxY = nil
         if live() then
             local left = Build.clearScan({})
             local other, names = {}, {}
